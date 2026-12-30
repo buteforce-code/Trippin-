@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stopSharing } from '../lib/sharing'
 import { useLocationSharing } from './useLocationSharing'
 
 const { calls, repo, trip, person } = vi.hoisted(() => ({
@@ -94,6 +95,33 @@ describe('sharing where this phone is', () => {
     await act(async () => result.current.turnOff())
     await act(async () => find(HERE))
     expect(calls).toEqual(['clear coorg'])
+  })
+
+  it('does not send a position that is only found after another tab switched it off', async () => {
+    let find: Found = () => {}
+    getCurrentPosition.mockImplementation((found) => { find = found })
+    const { result } = await openAndShare()
+    localStorage.clear()
+    await act(async () => find(HERE))
+    expect(calls).toEqual(['clear coorg'])
+    expect(result.current.isOn).toBe(false)
+  })
+
+  it('is over for good when this person signs out, whatever is still on its way', async () => {
+    let arrive = () => {}
+    repo.sharePosition.mockImplementation(() => new Promise<void>((resolve) => { arrive = () => { calls.push('share coorg'); resolve() } }))
+    localStorage.setItem('trippin.share.asha.goa', '1')
+    localStorage.setItem('trippin.share.ravi.coorg', '1')
+    await openAndShare()
+    let left: Promise<void> | undefined
+    act(() => { left = stopSharing('asha', async () => void calls.push('leave every map')) })
+    expect(calls).toEqual([])
+    await act(async () => arrive())
+    await left
+    expect(calls.slice(0, 2)).toEqual(['share coorg', 'leave every map'])
+    await pass(5 * MINUTE)
+    expect(repo.sharePosition).toHaveBeenCalledOnce()
+    expect(Object.keys(localStorage)).toEqual(['trippin.share.ravi.coorg'])
   })
 
   it('goes on after the app is opened again, until a day has passed', async () => {

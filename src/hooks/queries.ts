@@ -4,7 +4,8 @@
  * screens keep calling `useTripSnapshot()` etc. with no arguments and stay
  * backward-compatible — they just resolve against `currentTripId`.
  */
-import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   Announcement,
   AnnouncementChange,
@@ -37,6 +38,7 @@ import { isUnreachable } from '../lib/errors'
 import { useTrip } from '../providers/TripProvider'
 import { useUI } from '../providers/UIProvider'
 import { MY_TRIPS_KEY } from '../providers/tripKeys'
+import { useNow } from './useNow'
 
 // ── Query key factories (exported so other agents can target/invalidate them) ──
 export const tripKeys = {
@@ -47,7 +49,7 @@ export const tripKeys = {
   invites: (tripId: string | null) => ['trip', 'invites', tripId] as const,
   invite: (token: string) => ['invite', token] as const,
   positions: (tripId: string | null) => ['trip', 'positions', tripId] as const,
-  weather: ['weather'] as const,
+  weather: (places: readonly string[]) => ['weather', places] as const,
 }
 
 // ── Multi-trip / membership ────────────────────────────────────────────────
@@ -195,17 +197,13 @@ export function useDeleteMedia() {
 
 // ── The route ──────────────────────────────────────────────────────────────
 
-/** Holds the form open until the list behind it shows the change. */
-function refreshRoute(qc: QueryClient, tripId: string): Promise<void> {
-  void qc.invalidateQueries({ queryKey: tripKeys.weather })
-  return qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
-}
-
+/** `seen` is the stop as it was on screen, or null for a new one. */
 export function useSaveStop() {
   const qc = useQueryClient()
-  return useMutation<void, Error, { tripId: string; stop: Stop; isNew: boolean }>({
-    mutationFn: ({ tripId, stop, isNew }) => (isNew ? tripRepository.addStop(tripId, stop) : tripRepository.updateStop(tripId, stop)),
-    onSettled: (_done, _error, { tripId }) => refreshRoute(qc, tripId),
+  return useMutation<void, Error, { tripId: string; seen: Stop | null; stop: Stop }>({
+    mutationFn: ({ tripId, seen, stop }) => (seen ? tripRepository.updateStop(tripId, seen, stop) : tripRepository.addStop(tripId, stop)),
+    // Holds the form open until the list behind it shows the change.
+    onSettled: (_done, _error, { tripId }) => qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) }),
   })
 }
 
@@ -222,11 +220,11 @@ export function useRemoveStop() {
         detail: `Removed ${stop.name}`,
         undo: async () => {
           await putBack()
-          void refreshRoute(qc, tripId)
+          void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
         },
       })
     },
-    onSettled: (_done, _error, { tripId }) => refreshRoute(qc, tripId),
+    onSettled: (_done, _error, { tripId }) => qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) }),
   })
 }
 
@@ -234,11 +232,13 @@ const WEATHER_KEPT_MS = 30 * 60 * 1000
 
 /** The weather now, by stop id. Only asked for when a stop has a place on the map. */
 export function useLiveWeather(stops: readonly Stop[]) {
+  const places = stops.filter(({ lat, lng }) => lat !== null && lng !== null).map(({ id, lat, lng }) => `${id} ${lat} ${lng}`)
   return useQuery<Map<string, Weather>>({
-    queryKey: tripKeys.weather,
+    queryKey: tripKeys.weather(places),
     queryFn: () => tripRepository.liveWeather(),
-    enabled: stops.some(({ lat, lng }) => lat !== null && lng !== null),
+    enabled: places.length > 0,
     staleTime: WEATHER_KEPT_MS,
+    placeholderData: keepPreviousData,
     retry: false,
   })
 }
@@ -248,14 +248,17 @@ const POSITIONS_EVERY_MS = 25_000
 const POSITION_KEPT_MS = 15 * 60 * 1000
 
 /** Who on the trip is sharing where they are. */
-export function usePositions(tripId: string | null) {
-  return useQuery<LivePosition[]>({
+export function usePositions(tripId: string | null): LivePosition[] {
+  const now = useNow(POSITIONS_EVERY_MS)
+  const { data } = useQuery<LivePosition[]>({
     queryKey: tripKeys.positions(tripId),
     queryFn: () => tripRepository.listPositions(tripId as string, new Date(Date.now() - POSITION_KEPT_MS)),
     enabled: Boolean(tripId),
     refetchInterval: POSITIONS_EVERY_MS,
     refetchOnWindowFocus: true,
   })
+  // Again here, because without a connection the last answer stays on screen.
+  return useMemo(() => (data ?? []).filter(({ updatedAt }) => now - Date.parse(updatedAt) < POSITION_KEPT_MS), [data, now])
 }
 
 // ── Members / roles ─────────────────────────────────────────────────────────

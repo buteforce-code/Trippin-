@@ -10,6 +10,8 @@ export class FakeSupabase {
   failing = new Set<string>()
   /** This many of the next requests do their work, but their answers never arrive. */
   lostReplies = 0
+  /** The next delete does its work, but its answer never arrives. */
+  losesDeleteReply = false
 
   constructor(tables: Record<string, Row[]>) {
     this.tables = tables
@@ -72,6 +74,8 @@ export class FakeSupabase {
           if (this.locked.has(table)) return []
           const gone = this.tables[table].filter(matches)
           this.tables[table] = this.tables[table].filter((r) => !gone.includes(r))
+          if (this.losesDeleteReply) this.lostReplies = 1
+          this.losesDeleteReply = false
           return gone
         }
         return query

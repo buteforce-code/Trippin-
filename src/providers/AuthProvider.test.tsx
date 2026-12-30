@@ -142,6 +142,7 @@ describe('opening the app', () => {
 
   it('takes someone off the trip map before signing them out', async () => {
     auth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null })
+    localStorage.setItem('trippin.share.u1.goa', '1')
     auth.signOut.mockImplementation(async () => {
       calls.push('sign out')
       return { error: null }
@@ -154,6 +155,8 @@ describe('opening the app', () => {
     const button = await screen.findByText('sign out')
     await act(async () => fireEvent.click(button))
     expect(calls).toEqual(['delete live_locations user_id=u1', 'sign out'])
+    // Otherwise the phone would start sending again at the next sign-in.
+    expect(localStorage.getItem('trippin.share.u1.goa')).toBeNull()
   })
 
   it('tells an invited friend what signing in is for, and keeps their invite', async () => {

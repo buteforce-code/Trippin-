@@ -37,7 +37,7 @@ export function StopEditorSheet({ tripId, stop, isNew, onClose }: StopEditorShee
   const handleSave = () => {
     const typed = readStop(stop.id, form)
     if (typeof typed === 'string') return setMistake(typed)
-    save.mutate({ tripId, stop: typed, isNew }, { onSuccess: onClose })
+    save.mutate({ tripId, seen: isNew ? null : stop, stop: typed }, { onSuccess: onClose })
   }
 
   return (
@@ -60,7 +60,7 @@ export function StopEditorSheet({ tripId, stop, isNew, onClose }: StopEditorShee
       <TextField label="Destination name" value={form.name} onChange={(name) => change({ name })} placeholder="e.g. Munnar" />
       <TextField label="When" value={form.dates} onChange={(dates) => change({ dates })} placeholder="e.g. Jun 18 to 20" />
       <TextField label="Nights" value={form.nights} onChange={(nights) => change({ nights })} placeholder="e.g. 2" inputMode="numeric" />
-      <StateField stopId={stop.id} value={form.state} onChange={(state) => change({ state })} />
+      <StateField stop={stop} value={form.state} onChange={(state) => change({ state })} />
 
       <div style={FIELD_LABEL}>Note</div>
       <textarea
@@ -106,9 +106,10 @@ function TextField({ label, value, onChange, placeholder, inputMode }: TextField
   )
 }
 
-function StateField({ stopId, value, onChange }: { stopId: string; value: StopState; onChange: (state: StopState) => void }) {
+function StateField({ stop, value, onChange }: { stop: Stop; value: StopState; onChange: (state: StopState) => void }) {
   const { data } = useTripSnapshot()
-  const others = data?.stops.filter((s) => s.state === 'current' && s.id !== stopId) ?? []
+  const isArriving = value === 'current' && stop.state !== 'current'
+  const others = isArriving && data ? data.stops.filter((s) => s.state === 'current') : []
 
   return (
     <>
@@ -130,7 +131,7 @@ function StateField({ stopId, value, onChange }: { stopId: string; value: StopSt
           )
         })}
       </div>
-      {value === 'current' && others.length > 0 && <div style={HINT}>Takes over “Now” from {others.map((s) => s.name).join(' and ')}.</div>}
+      {others.length > 0 && <div style={HINT}>Takes over “Now” from {others.map((s) => s.name).join(' and ')}.</div>}
     </>
   )
 }

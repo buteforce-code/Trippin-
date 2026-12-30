@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { tripRepository } from '../data'
 import { errorMessage, isUnreachable } from '../lib/errors'
 import { devicePosition } from '../lib/geo'
+import { inOrder, setSharedSince, SHARE_KEY, sharedSince } from '../lib/sharing'
 import { useAuth } from '../providers/AuthProvider'
 import { useTrip } from '../providers/TripProvider'
 import { tripKeys } from './queries'
@@ -30,31 +31,17 @@ export interface LocationSharing {
   turnOff: () => void
 }
 
-/** When sharing was switched on, or null. Kept on this phone, for each person and trip. */
-function readStart(key: string): number | null {
-  return Number(localStorage.getItem(key)) || null
-}
-
-let lastWrite: Promise<unknown> = Promise.resolve()
-/** One write at a time, so that leaving the map always comes after the last position sent. */
-function inOrder(write: () => Promise<void>): Promise<void> {
-  const next = lastWrite.then(write, write)
-  lastWrite = next
-  return next
-}
-
 export function useLocationSharing(): LocationSharing {
   const qc = useQueryClient()
   const { session } = useAuth()
   const { currentTripId: tripId } = useTrip()
-  const key = `trippin.share.${session?.user.id}.${tripId}`
+  const key = `${SHARE_KEY}.${session?.user.id}.${tripId}`
   const [changed, setChanged] = useState<{ key: string; start: number | null; problem: string | null } | null>(null)
-  const { start, problem } = changed?.key === key ? changed : { start: readStart(key), problem: null }
+  const { start, problem } = changed?.key === key ? changed : { start: sharedSince(key), problem: null }
   const isOn = start !== null
 
   const change = useCallback((next: number | null, reason: string | null = null) => {
-    if (next) localStorage.setItem(key, String(next))
-    else localStorage.removeItem(key)
+    setSharedSince(key, next)
     setChanged({ key, start: next, problem: reason })
   }, [key])
 
@@ -64,7 +51,7 @@ export function useLocationSharing(): LocationSharing {
     let timer: ReturnType<typeof setTimeout> | undefined
     const refreshMap = () => void qc.invalidateQueries({ queryKey: tripKeys.positions(tripId) })
     const report = (reason: string | null) => {
-      if (!isOver) setChanged({ key, start: readStart(key), problem: reason })
+      if (!isOver) setChanged({ key, start: sharedSince(key), problem: reason })
     }
 
     const send = async () => {
@@ -73,7 +60,10 @@ export function useLocationSharing(): LocationSharing {
         else report(NOT_FOUND)
       })
       if (!position || isOver) return
-      await inOrder(() => tripRepository.sharePosition(tripId, position)).then(
+      // Asked again when its turn comes: another tab, or signing out, can have switched it off by then.
+      await inOrder(async () => {
+        if (sharedSince(key)) await tripRepository.sharePosition(tripId, position)
+      }).then(
         () => report(null),
         (error: unknown) => report(isUnreachable(error) ? NO_CONNECTION : errorMessage(error)),
       )
@@ -81,8 +71,7 @@ export function useLocationSharing(): LocationSharing {
     }
     const keepSending = async () => {
       if (isOver) return
-      // Read afresh, because it can be switched off in another tab as well.
-      const since = readStart(key)
+      const since = sharedSince(key)
       if (!since || Date.now() - since > SHARE_LIMIT_MS) return change(null)
       await send()
       timer = setTimeout(keepSending, SEND_EVERY_MS)

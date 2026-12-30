@@ -382,8 +382,8 @@ export class SupabaseTripRepository implements TripRepository {
     return route.addStop(this.client, tripId, stop)
   }
 
-  async updateStop(tripId: string, stop: Stop): Promise<void> {
-    return route.updateStop(this.client, tripId, stop)
+  async updateStop(tripId: string, seen: Stop, stop: Stop): Promise<void> {
+    return route.updateStop(this.client, tripId, seen, stop)
   }
 
   async removeStop(id: string): Promise<(() => Promise<void>) | null> {

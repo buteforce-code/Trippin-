@@ -4,6 +4,8 @@ import { isAuthImplicitGrantRedirectError, type AuthError, type Session } from '
 import { checkSignInServer, supabase } from '../lib/supabase'
 import { isUnreachable } from '../lib/errors'
 import { rememberInvite } from '../lib/pendingInvite'
+import { stopSharing } from '../lib/sharing'
+import { bestEffort } from '../lib/timeout'
 
 /** `unreachable`: someone may well be signed in, but only the server can tell and it does not answer. */
 export type AuthStatus = 'checking' | 'unreachable' | 'ready'
@@ -22,6 +24,7 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 
 /** The sign-in library keeps trying for about 25 seconds, which is too long to look at a splash screen. */
 const START_LIMIT_MS = 8_000
+const LEAVE_MAP_LIMIT_MS = 5_000
 
 function googleProblem(error: AuthError): Error {
   if (!isAuthImplicitGrantRedirectError(error)) return error
@@ -84,7 +87,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       signOut: async () => {
         // Only possible while still signed in. Without an answer, the position fades from the map by itself.
-        if (session) await supabase.from('live_locations').delete().eq('user_id', session.user.id)
+        if (session) {
+          const leaveMap = async () => void (await supabase.from('live_locations').delete().eq('user_id', session.user.id))
+          await bestEffort(stopSharing(session.user.id, leaveMap), undefined, LEAVE_MAP_LIMIT_MS)
+        }
         const { error } = await supabase.auth.signOut()
         if (error) throw error
         // Drop the persisted current-trip pointer so the next account doesn't

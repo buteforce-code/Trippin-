@@ -1,6 +1,7 @@
 /** The stops of a trip, and where its people are at the moment. */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
+import { isUnreachable } from '../lib/errors'
 import { changeRow, removeRow } from './rows'
 import type { LivePosition, Position, Stop, Weather } from './types'
 
@@ -62,15 +63,29 @@ export async function addStop(client: Client, tripId: string, stop: Stop): Promi
   await leaveOthers(client, tripId, stop)
 }
 
-export async function updateStop(client: Client, tripId: string, stop: Stop): Promise<void> {
-  await changeRow(client, 'stops', stop.id, toRow(stop), REFUSAL)
-  await leaveOthers(client, tripId, stop)
+/** Writes only what differs from `seen`, the stop as it was on screen, which can be older than what is stored. */
+export async function updateStop(client: Client, tripId: string, seen: Stop, stop: Stop): Promise<void> {
+  const before = toRow(seen)
+  const change = Object.fromEntries(Object.entries(toRow(stop)).filter(([column, value]) => value !== before[column as keyof typeof before]))
+  if (Object.keys(change).length === 0) return
+  await changeRow(client, 'stops', stop.id, change, REFUSAL)
+  if (stop.state !== seen.state) await leaveOthers(client, tripId, stop)
+}
+
+async function readStop(client: Client, id: string): Promise<StopRow | null> {
+  const { data, error } = await client.from('stops').select('*').eq('id', id).maybeSingle()
+  if (error) throw error
+  return data
 }
 
 /** Resolves to the way back, or to null when the stop was gone already. */
 export async function removeStop(client: Client, id: string): Promise<(() => Promise<void>) | null> {
-  const row = await removeRow(client, 'stops', id, REFUSAL)
+  const row = await readStop(client, id)
   if (!row) return null
+  await removeRow(client, 'stops', id, REFUSAL).catch(async (error: unknown) => {
+    // Only the answer may have got lost. If the stop is gone, there is something to undo.
+    if (!isUnreachable(error) || (await readStop(client, id))) throw error
+  })
   return async () => {
     const { error } = await client.from('stops').upsert(row)
     if (error) throw error

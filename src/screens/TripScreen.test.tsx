@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Stop } from '../data/types'
@@ -60,7 +60,7 @@ describe('editing a stop', () => {
     type('Note', 'Homestay')
     fireEvent.click(button('Save changes'))
     await waitFor(() => expect(sheet()).not.toBeInTheDocument())
-    expect(repo.updateStop).toHaveBeenCalledWith('coorg', { ...MADIKERI, note: 'Homestay' })
+    expect(repo.updateStop).toHaveBeenCalledWith('coorg', MADIKERI, { ...MADIKERI, note: 'Homestay' })
   })
 
   it('says what is wrong next to the button, and saves nothing', async () => {
@@ -91,6 +91,8 @@ describe('editing a stop', () => {
     fireEvent.click(button('Now'))
     expect(screen.getByText('Takes over “Now” from Madikeri.')).toBeInTheDocument()
   })
+
+
 })
 
 describe('adding a stop', () => {
@@ -137,6 +139,14 @@ describe('what the screen shows', () => {
     await open([MYSURU, MADIKERI])
     expect(await screen.findByText('By hand')).toBeInTheDocument()
     expect(screen.getAllByText('Mysuru')).toHaveLength(1)
+  })
+
+  it('asks for the weather again when somebody else has moved a stop', async () => {
+    await open([MYSURU])
+    await waitFor(() => expect(repo.liveWeather).toHaveBeenCalledOnce())
+    repo.getSnapshot.mockResolvedValue({ stops: [{ ...MYSURU, lat: 8.7, lng: 76.7 }] })
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+    await waitFor(() => expect(repo.liveWeather).toHaveBeenCalledTimes(2))
   })
 
   it('does not ask for weather while no stop has a place on the map, and says what is missing', async () => {

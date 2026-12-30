@@ -82,7 +82,8 @@ export interface TripRepository {
 
   // The route (route_head + assistant). A stop that becomes the current one turns the one before it into a visited one.
   addStop(tripId: string, stop: Stop): Promise<void>
-  updateStop(tripId: string, stop: Stop): Promise<void>
+  /** `seen` is the stop as it was on screen. Only what differs from it is written. */
+  updateStop(tripId: string, seen: Stop, stop: Stop): Promise<void>
   /** Resolves to the way back, or to null when the stop was gone already. */
   removeStop(id: string): Promise<(() => Promise<void>) | null>
 

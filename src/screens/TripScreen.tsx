@@ -13,14 +13,13 @@ import { ShareLocationRow } from '../components/trip/ShareLocationRow'
 import { StopEditorSheet } from '../components/trip/StopEditorSheet'
 import { WeatherStrip } from '../components/trip/WeatherStrip'
 import { MUTED_TEXT } from '../components/ui/a11y'
-import type { LivePosition, MemberDetail, Stop } from '../data/types'
+import type { MemberDetail, Stop } from '../data/types'
 
 const SECTION_TITLE = { fontSize: 15, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif" } as const
 
 // The map draws again when it is handed a new list, so "nothing yet" is always the same one.
 const NO_STOPS: Stop[] = []
 const NO_MEMBERS: MemberDetail[] = []
-const NO_POSITIONS: LivePosition[] = []
 
 const newStop = (): Stop => ({ id: crypto.randomUUID(), name: '', dates: '', nights: null, note: '', state: 'up', icon: '', temp: '', cond: '', lat: null, lng: null })
 
@@ -32,7 +31,7 @@ export function TripScreen() {
   const { data: live, isLoading } = useLiveWeather(stops)
   const { canEditMoney: canEdit, currentTripId } = useTrip()
   const { data: members = NO_MEMBERS } = useMembers(currentTripId)
-  const { data: positions = NO_POSITIONS } = usePositions(currentTripId)
+  const positions = usePositions(currentTripId)
   const { session } = useAuth()
   const youUserId = session?.user.id ?? null
   const sharing = useOutletContext<LocationSharing>()
