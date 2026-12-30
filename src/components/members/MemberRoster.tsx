@@ -1,6 +1,7 @@
 import { useMembers, useRemoveMember, useSetMemberRole, useTripSnapshot } from '../../hooks/queries'
 import { useTrip } from '../../providers/TripProvider'
 import { useAuth } from '../../providers/AuthProvider'
+import { LoadError } from '../ui/LoadError'
 import { MUTED_TEXT } from '../ui/a11y'
 import { MemberRosterRow } from './MemberRosterRow'
 
@@ -16,16 +17,16 @@ export function MemberRoster({ tripId }: MemberRosterProps) {
   const { isRouteHead } = useTrip()
   const { session } = useAuth()
   const myUserId = session?.user.id ?? null
-  const { data: members, isLoading } = useMembers(tripId)
+  const { data: roster, error, refetch } = useMembers(tripId)
   const { data: snapshot } = useTripSnapshot()
   const setRole = useSetMemberRole(tripId)
   const removeMember = useRemoveMember(tripId)
 
-  if (isLoading) {
+  if (!roster) {
+    if (error) return <LoadError title="Couldn’t load the crew" error={error} onRetry={() => void refetch()} />
     return <div style={{ fontSize: 13, color: MUTED_TEXT, fontWeight: 600, padding: '8px 2px' }}>Loading crew…</div>
   }
 
-  const roster = members ?? []
   // Guard: don't surface a demote action on the last Route Head — a trip must
   // always keep an owner.
   const routeHeadCount = roster.filter((m) => m.role === 'route_head').length

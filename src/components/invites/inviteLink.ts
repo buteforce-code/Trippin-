@@ -27,6 +27,16 @@ export function whatsappShareUrl(message: string): string {
   return `https://wa.me/?text=${encodeURIComponent(message)}`
 }
 
+export type InviteStatus = 'open' | 'off' | 'expired' | 'used'
+
+/** Whether a link still lets people in, by the same rules as the database. */
+export function inviteStatus({ active, expiresAt, maxUses, uses }: TripInvite, now: Date = new Date()): InviteStatus {
+  if (!active) return 'off'
+  if (expiresAt && new Date(expiresAt) <= now) return 'expired'
+  if (maxUses != null && uses >= maxUses) return 'used'
+  return 'open'
+}
+
 /** Human-readable "3 / 10 used" or "3 used" when uses are unlimited. */
 export function inviteUsesLabel(invite: TripInvite): string {
   if (invite.maxUses != null) return `${invite.uses} / ${invite.maxUses} used`

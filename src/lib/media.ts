@@ -109,9 +109,3 @@ export function fileExtension(file: File): string {
   const fromName = file.name.includes('.') ? file.name.split('.').pop() : ''
   return (fromName || file.type.split('/')[1] || 'bin').toLowerCase()
 }
-
-/** Display place from a stop filter key ("munnar" → "Munnar"), or "Trip". */
-export function placeFromStopKey(stopKey: string | null): string {
-  if (!stopKey) return 'Trip'
-  return stopKey.charAt(0).toUpperCase() + stopKey.slice(1)
-}

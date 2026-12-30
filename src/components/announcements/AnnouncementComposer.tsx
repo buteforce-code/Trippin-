@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { usePostAnnouncement } from '../../hooks/queries'
+import { ErrorNote } from '../ui/ErrorNote'
 import { MUTED_TEXT } from '../ui/a11y'
 import focus from '../ui/focus.module.css'
 
@@ -10,17 +11,25 @@ interface AnnouncementComposerProps {
 /** Compose box for Route Head / Assistant: textarea + Pin toggle + Post button. */
 export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
   const post = usePostAnnouncement(tripId)
+  /** Stays the same until a post goes through, so that a second tap cannot post it twice. */
+  const [id, setId] = useState(() => crypto.randomUUID())
   const [body, setBody] = useState('')
   const [pinned, setPinned] = useState(false)
 
   const trimmed = body.trim()
   const canPost = trimmed.length > 0 && !post.isPending
 
-  const handlePost = async () => {
-    if (!canPost) return
-    await post.mutateAsync({ body: trimmed, pinned })
-    setBody('')
-    setPinned(false)
+  const handlePost = () => {
+    post.mutate(
+      { id, body: trimmed, pinned },
+      {
+        onSuccess: () => {
+          setId(crypto.randomUUID())
+          setBody('')
+          setPinned(false)
+        },
+      },
+    )
   }
 
   return (
@@ -51,6 +60,7 @@ export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
         id="announcement-body"
         value={body}
         onChange={(e) => setBody(e.target.value)}
+        readOnly={post.isPending}
         placeholder="Share an update with the group…"
         rows={3}
         className={focus.ring}
@@ -69,6 +79,8 @@ export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
           boxSizing: 'border-box',
         }}
       />
+
+      <ErrorNote error={post.error} />
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 13 }}>
         <button

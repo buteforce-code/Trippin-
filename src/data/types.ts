@@ -40,6 +40,8 @@ export interface MemberDetail {
 export interface Announcement {
   id: string
   authorName: string
+  /** Written by the signed-in user. */
+  isMine: boolean
   body: string
   pinned: boolean
   createdAt: string
@@ -53,6 +55,7 @@ export interface TripInvite {
   maxUses: number | null
   uses: number
   active: boolean
+  createdAt: string
 }
 
 /** Result of resolving an invite token (before joining). */
@@ -87,9 +90,14 @@ export interface OnboardingInput {
 }
 
 export interface PostAnnouncementInput {
+  /** Chosen by the composer, so that posting again after a lost answer cannot post twice. */
+  id: string
   body: string
-  pinned?: boolean
+  pinned: boolean
 }
+
+/** What can still be changed about an announcement once it is posted. */
+export type AnnouncementChange = Partial<Pick<Announcement, 'body' | 'pinned'>>
 
 export interface CreateInviteInput {
   role?: MemberRole
@@ -166,7 +174,6 @@ export interface Stop {
 export interface MediaItem {
   id: string
   place: string
-  stop: string
   quality: QualityLabel
   device: Device
   isVideo: boolean
@@ -182,14 +189,16 @@ export interface MediaItem {
   originalProvider: 'supabase' | 'drive'
   /** Display name of the member who uploaded this (null = unknown/seed). */
   uploaderName: string | null
+  /** Uploaded by the signed-in user. */
+  isMine: boolean
   /** Reverse-geocoded place ("Kochi") used for auto location filters (null = none). */
   locationTag: string | null
 }
 
-export interface UploadMediaInput {
-  files: File[]
-  /** stop filter key the upload is tagged to (null = whole trip). */
-  stopKey: string | null
+export interface NewMediaInput {
+  /** Chosen on this phone, so that sending a file again cannot add it twice. */
+  id: string
+  file: File
 }
 
 /** How to render a media original inline in the gallery viewer. */

@@ -8,6 +8,7 @@
  */
 import type {
   Announcement,
+  AnnouncementChange,
   CreateInviteInput,
   CreateTripInput,
   Expense,
@@ -18,6 +19,7 @@ import type {
   MemberDetail,
   MemberRole,
   NewExpenseInput,
+  NewMediaInput,
   NewPaymentInput,
   OnboardingInput,
   Payment,
@@ -28,7 +30,6 @@ import type {
   TripSnapshot,
   UpdateExpenseInput,
   UpdatePaymentInput,
-  UploadMediaInput,
 } from './types'
 
 export interface TripRepository {
@@ -69,14 +70,26 @@ export interface TripRepository {
   updatePayment(tripId: string, input: UpdatePaymentInput, isRetry: boolean): Promise<PoolWrite>
   deletePayment(tripId: string, payment: Payment, isRetry: boolean): Promise<PoolWrite>
 
-  /** Upload original media (untouched) + a generated thumbnail to the shared bucket. */
-  uploadMedia(tripId: string, input: UploadMediaInput): Promise<void>
+  /** Upload one original (untouched) + a generated thumbnail to the shared bucket. */
+  uploadMedia(tripId: string, input: NewMediaInput): Promise<void>
+
+  /** Delete a photo or video (whoever uploaded it, or route_head). */
+  deleteMedia(item: MediaItem): Promise<void>
 
   /** Post an announcement (route_head + assistant in production). */
   postAnnouncement(tripId: string, input: PostAnnouncementInput): Promise<void>
 
+  /** Reword, pin or unpin an announcement (its author, or route_head). */
+  updateAnnouncement(id: string, change: AnnouncementChange): Promise<void>
+
+  /** Take an announcement down (its author, or route_head). */
+  deleteAnnouncement(id: string): Promise<void>
+
   /** Create an invite token (route_head only in production). */
   createInvite(tripId: string, input: CreateInviteInput): Promise<TripInvite>
+
+  /** Stop a link from letting anyone in, or open it again (route_head only). */
+  setInviteActive(id: string, active: boolean): Promise<void>
 
   /** Change a member's role (route_head only in production). */
   setMemberRole(memberId: string, role: MemberRole): Promise<void>
@@ -91,9 +104,9 @@ export interface TripRepository {
   /** Signed URL for a tile's thumbnail (null when no stored thumb). */
   getThumbUrl(item: MediaItem): Promise<string | null>
 
-  /** Signed URL for downloading the untouched original (null when none). */
-  getOriginalUrl(item: MediaItem): Promise<string | null>
+  /** Signed URL for downloading the untouched original. */
+  getOriginalUrl(item: MediaItem): Promise<string>
 
-  /** Inline play/view source for the gallery viewer (null when none). */
-  getViewSource(item: MediaItem): Promise<MediaViewSource | null>
+  /** Inline play/view source for the gallery viewer. */
+  getViewSource(item: MediaItem): Promise<MediaViewSource>
 }

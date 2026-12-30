@@ -1,6 +1,6 @@
 /**
  * Supabase-backed TripRepository. Reads per-trip snapshots from the database;
- * writes to the money pool live in poolWrites.ts.
+ * writes to the money pool live in poolWrites.ts, photos and videos in mediaFiles.ts.
  *
  * The app is multi-trip: every read/write is scoped by an explicit `tripId`
  * supplied by TripProvider. A small per-trip write cache (names, for the log) is
@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
 import type {
   Announcement,
+  AnnouncementChange,
   CategoryKey,
   CreateInviteInput,
   CreateTripInput,
@@ -22,6 +23,7 @@ import type {
   MemberDetail,
   MemberRole,
   NewExpenseInput,
+  NewMediaInput,
   NewPaymentInput,
   OnboardingInput,
   Payment,
@@ -33,39 +35,12 @@ import type {
   TripSnapshot,
   UpdateExpenseInput,
   UpdatePaymentInput,
-  UploadMediaInput,
 } from './types'
 import type { TripRepository } from './repository'
+import * as media from './mediaFiles'
 import * as pool from './poolWrites'
+import { changeRow, removeRow } from './rows'
 import { formatRelativeTime } from '../lib/time'
-import {
-  classifyQuality,
-  detectDevice,
-  fileExtension,
-  generateThumbnail,
-  placeFromStopKey,
-  readDimensions,
-} from '../lib/media'
-import { resumableUpload } from '../lib/resumableUpload'
-import { resolveLocationTag } from '../lib/geo'
-
-const ORIGINALS_BUCKET = 'media-originals'
-const THUMBS_BUCKET = 'media-thumbnails'
-/** Originals at/above this size go to Google Drive; smaller ones stay on Supabase. */
-const LARGE_FILE_THRESHOLD = 10 * 1024 * 1024 // 10 MB
-
-/** PUT a file's bytes to a Drive resumable session URI; returns the new file id. */
-async function drivePutOriginal(uploadUrl: string, file: File): Promise<string> {
-  const resp = await fetch(uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
-    body: file,
-  })
-  if (!resp.ok) throw new Error(`Drive upload failed (${resp.status})`)
-  const data = await resp.json()
-  if (!data?.id) throw new Error('Drive upload returned no file id')
-  return data.id as string
-}
 
 type DB = Database
 type MemberRow = DB['public']['Tables']['members']['Row']
@@ -86,6 +61,19 @@ function mapMember(m: MemberRow, payments: readonly PaymentRow[], userId: string
     splits: own.length,
     organizer: m.is_organizer,
     isYou: userId !== null && m.user_id === userId,
+  }
+}
+
+function mapInvite(i: DB['public']['Tables']['trip_invites']['Row']): TripInvite {
+  return {
+    id: i.id,
+    token: i.token,
+    role: i.role,
+    expiresAt: i.expires_at,
+    maxUses: i.max_uses,
+    uses: i.uses,
+    active: i.active,
+    createdAt: i.created_at,
   }
 }
 
@@ -294,7 +282,6 @@ export class SupabaseTripRepository implements TripRepository {
       media: (mediaRes.data ?? []).map((m) => ({
         id: m.id,
         place: m.place,
-        stop: m.stop_key ?? '',
         quality: m.quality_label,
         device: m.device,
         isVideo: m.is_video,
@@ -305,6 +292,7 @@ export class SupabaseTripRepository implements TripRepository {
         originalPath: m.storage_path_original,
         originalProvider: m.original_provider === 'drive' ? 'drive' : 'supabase',
         uploaderName: m.uploader_user_id ? nameByUserId.get(m.uploader_user_id) ?? null : null,
+        isMine: userId !== null && m.uploader_user_id === userId,
         locationTag: m.location_tag,
       })),
     }
@@ -321,6 +309,7 @@ export class SupabaseTripRepository implements TripRepository {
   }
 
   async listAnnouncements(tripId: string): Promise<Announcement[]> {
+    const userId = await this.currentUserId()
     const { data, error } = await this.client
       .from('announcements')
       .select('*')
@@ -331,6 +320,7 @@ export class SupabaseTripRepository implements TripRepository {
     return (data ?? []).map((a) => ({
       id: a.id,
       authorName: a.author_name,
+      isMine: userId !== null && a.author_user_id === userId,
       body: a.body,
       pinned: a.pinned,
       createdAt: a.created_at,
@@ -344,15 +334,7 @@ export class SupabaseTripRepository implements TripRepository {
       .eq('trip_id', tripId)
       .order('created_at', { ascending: false })
     if (error) throw error
-    return (data ?? []).map((i) => ({
-      id: i.id,
-      token: i.token,
-      role: i.role,
-      expiresAt: i.expires_at,
-      maxUses: i.max_uses,
-      uses: i.uses,
-      active: i.active,
-    }))
+    return (data ?? []).map(mapInvite)
   }
 
   // ── Per-trip writes ──────────────────────────────────────────────────────
@@ -381,88 +363,34 @@ export class SupabaseTripRepository implements TripRepository {
     return pool.deletePayment(this.client, this.ctx(tripId), payment, isRetry)
   }
 
-  async uploadMedia(tripId: string, { files, stopKey }: UploadMediaInput): Promise<void> {
-    const ctx = this.ctx(tripId)
-    const device = detectDevice()
-
-    for (const file of files) {
-      const dims = await readDimensions(file).catch(() => ({ width: 0, height: 0, isVideo: file.type.startsWith('video/') }))
-      const mediaId = crypto.randomUUID()
-      const thumbPath = `${ctx.tripId}/${mediaId}/thumb.jpg`
-
-      // Location tag — every upload (incl. in-app Instants) gets one when possible:
-      // photo EXIF GPS first, else the device's current location. Best-effort.
-      const locationTag = await resolveLocationTag(file).catch(() => null)
-
-      // 1) Original — untouched. < 10 MB → Supabase Storage; ≥ 10 MB → Google Drive
-      //    (free 15 GB, no per-file cap), so we pool both free tiers.
-      let originalProvider: 'supabase' | 'drive'
-      let originalRef: string
-      if (file.size >= LARGE_FILE_THRESHOLD) {
-        const fileName = `${ctx.tripId}__${mediaId}__original.${fileExtension(file)}`
-        const { data: session, error: sessErr } = await this.client.functions.invoke('drive-media', {
-          body: { op: 'create-upload', fileName, contentType: file.type || 'application/octet-stream', sizeBytes: file.size },
-        })
-        if (sessErr || !session?.uploadUrl) {
-          throw new Error(sessErr?.message ?? 'Could not start the Drive upload for this large file.')
-        }
-        originalRef = await drivePutOriginal(session.uploadUrl, file)
-        originalProvider = 'drive'
-      } else {
-        const originalPath = `${ctx.tripId}/${mediaId}/original.${fileExtension(file)}`
-        await resumableUpload({
-          bucket: ORIGINALS_BUCKET,
-          objectName: originalPath,
-          file,
-          contentType: file.type || 'application/octet-stream',
-        })
-        originalRef = originalPath
-        originalProvider = 'supabase'
-      }
-
-      // 2) Thumbnail — always on Supabase (tiny, keeps the grid fast + RLS-gated).
-      let storedThumb: string | null = null
-      const thumb = await generateThumbnail(file, dims).catch(() => null)
-      if (thumb) {
-        const { error: thumbErr } = await this.client.storage
-          .from(THUMBS_BUCKET)
-          .upload(thumbPath, thumb, { contentType: 'image/jpeg', upsert: true })
-        if (!thumbErr) storedThumb = thumbPath
-      }
-
-      // 3) Metadata row.
-      const { error: rowErr } = await this.client.from('media').insert({
-        trip_id: ctx.tripId,
-        stop_key: stopKey,
-        place: locationTag ?? placeFromStopKey(stopKey),
-        location_tag: locationTag,
-        uploader_user_id: ctx.userId,
-        device,
-        quality_label: classifyQuality(dims.width, dims.height),
-        is_video: dims.isVideo,
-        ratio: dims.width && dims.height ? `${dims.width}/${dims.height}` : '1/1',
-        storage_path_original: originalRef,
-        original_provider: originalProvider,
-        storage_path_thumb: storedThumb,
-        width: dims.width || null,
-        height: dims.height || null,
-        bytes: file.size,
-      })
-      if (rowErr) throw rowErr
-    }
+  async uploadMedia(tripId: string, input: NewMediaInput): Promise<void> {
+    return media.uploadMedia(this.client, this.ctx(tripId), input)
   }
 
-  async postAnnouncement(tripId: string, { body, pinned }: PostAnnouncementInput): Promise<void> {
+  async deleteMedia(item: MediaItem): Promise<void> {
+    return media.deleteMedia(this.client, item)
+  }
+
+  async postAnnouncement(tripId: string, { id, body, pinned }: PostAnnouncementInput): Promise<void> {
     const ctx = this.ctxByTrip.get(tripId)
     const userId = ctx?.userId ?? (await this.currentUserId())
-    const { error } = await this.client.from('announcements').insert({
+    const { error } = await this.client.from('announcements').upsert({
+      id,
       trip_id: tripId,
       author_user_id: userId,
       author_name: ctx?.actorName ?? 'Route Head',
       body,
-      pinned: Boolean(pinned),
+      pinned,
     })
     if (error) throw error
+  }
+
+  async updateAnnouncement(id: string, change: AnnouncementChange): Promise<void> {
+    return changeRow(this.client, 'announcements', id, change, 'Only the person who posted this, or the Route Head, can change it.')
+  }
+
+  async deleteAnnouncement(id: string): Promise<void> {
+    return removeRow(this.client, 'announcements', id, 'Only the person who posted this, or the Route Head, can delete it.')
   }
 
   async createInvite(tripId: string, { role, maxUses, expiresAt }: CreateInviteInput): Promise<TripInvite> {
@@ -479,15 +407,11 @@ export class SupabaseTripRepository implements TripRepository {
       .select('*')
       .single()
     if (error) throw error
-    return {
-      id: data.id,
-      token: data.token,
-      role: data.role,
-      expiresAt: data.expires_at,
-      maxUses: data.max_uses,
-      uses: data.uses,
-      active: data.active,
-    }
+    return mapInvite(data)
+  }
+
+  async setInviteActive(id: string, active: boolean): Promise<void> {
+    return changeRow(this.client, 'trip_invites', id, { active }, 'Only the Route Head can change invite links.')
   }
 
   async setMemberRole(memberId: string, role: MemberRole): Promise<void> {
@@ -528,44 +452,14 @@ export class SupabaseTripRepository implements TripRepository {
   // ── Media URLs ───────────────────────────────────────────────────────────
 
   async getThumbUrl(item: MediaItem): Promise<string | null> {
-    if (!item.thumbPath) return null
-    const { data } = await this.client.storage.from(THUMBS_BUCKET).createSignedUrl(item.thumbPath, 3600)
-    return data?.signedUrl ?? null
+    return media.thumbUrl(this.client, item)
   }
 
-  async getOriginalUrl(item: MediaItem): Promise<string | null> {
-    if (!item.originalPath) return null
-    // Drive-hosted originals: ask the edge function for a viewable/download link.
-    if (item.originalProvider === 'drive') {
-      const { data, error } = await this.client.functions.invoke('drive-media', {
-        body: { op: 'get-view', fileId: item.originalPath },
-      })
-      if (error) return null
-      return data?.downloadUrl ?? data?.viewUrl ?? null
-    }
-    const { data } = await this.client.storage
-      .from(ORIGINALS_BUCKET)
-      .createSignedUrl(item.originalPath, 3600, { download: true })
-    return data?.signedUrl ?? null
+  async getOriginalUrl(item: MediaItem): Promise<string> {
+    return media.originalUrl(this.client, item)
   }
 
-  async getViewSource(item: MediaItem): Promise<MediaViewSource | null> {
-    if (!item.originalPath) return null
-    // Drive: large video streams via Drive's embeddable player (iframe); images
-    // via the lh3 content host. get-view also makes the file link-readable.
-    if (item.originalProvider === 'drive') {
-      const { data, error } = await this.client.functions.invoke('drive-media', {
-        body: { op: 'get-view', fileId: item.originalPath },
-      })
-      if (error || !data) return null
-      if (item.isVideo) return data.videoUrl ? { kind: 'iframe', url: data.videoUrl } : null
-      return data.imageUrl ? { kind: 'image', url: data.imageUrl } : null
-    }
-    // Supabase: an inline (non-download) signed URL streams in <video>/<img>.
-    const { data } = await this.client.storage
-      .from(ORIGINALS_BUCKET)
-      .createSignedUrl(item.originalPath, 3600)
-    if (!data?.signedUrl) return null
-    return { kind: item.isVideo ? 'video' : 'image', url: data.signedUrl }
+  async getViewSource(item: MediaItem): Promise<MediaViewSource> {
+    return media.viewSource(this.client, item)
   }
 }

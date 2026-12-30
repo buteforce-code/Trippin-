@@ -4,20 +4,26 @@
  *
  * Order of preference:
  *   1. The photo's own EXIF GPS (true capture location) — works for real photos.
- *   2. The device's current location — covers in-app Instants (canvas frames
- *      carry no EXIF) and EXIF-stripped images.
+ *   2. The device's current location, for a file made within the last hour —
+ *      covers in-app Instants (canvas frames carry no EXIF). An older photo sent
+ *      from home would otherwise be tagged with home.
  * Reverse geocoding uses BigDataCloud's free, key-less, CORS-enabled endpoint.
  * Everything is best-effort: any failure returns null and the caller falls back.
  */
 import exifr from 'exifr'
+import { giveUpAfter } from './timeout'
 
 interface Coords {
   lat: number
   lng: number
 }
 
-// Ask the device for its position at most once per session (shared promise).
-let devicePositionPromise: Promise<Coords | null> | null = null
+const FRESH_FILE_MS = 60 * 60 * 1000
+const POSITION_KEPT_MS = 10 * 60 * 1000
+const LOOKUP_LIMIT_MS = 8_000
+
+// One look at the device's position serves a whole batch of files.
+let lastLook: { at: number; coords: Promise<Coords | null> } | null = null
 // Cache reverse-geocode lookups by coarse coordinate so repeated uploads near
 // the same spot don't re-hit the network.
 const placeCache = new Map<string, string | null>()
@@ -36,8 +42,12 @@ async function exifCoords(file: File): Promise<Coords | null> {
 }
 
 function deviceCoords(): Promise<Coords | null> {
-  if (devicePositionPromise) return devicePositionPromise
-  devicePositionPromise = new Promise((resolve) => {
+  if (!lastLook || Date.now() - lastLook.at > POSITION_KEPT_MS) lastLook = { at: Date.now(), coords: askForPosition() }
+  return lastLook.coords
+}
+
+function askForPosition(): Promise<Coords | null> {
+  return new Promise((resolve) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       resolve(null)
       return
@@ -45,10 +55,9 @@ function deviceCoords(): Promise<Coords | null> {
     navigator.geolocation.getCurrentPosition(
       (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => resolve(null),
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 10 * 60 * 1000 },
+      { enableHighAccuracy: false, timeout: LOOKUP_LIMIT_MS, maximumAge: POSITION_KEPT_MS },
     )
   })
-  return devicePositionPromise
 }
 
 async function reverseGeocode({ lat, lng }: Coords): Promise<string | null> {
@@ -58,6 +67,7 @@ async function reverseGeocode({ lat, lng }: Coords): Promise<string | null> {
   try {
     const resp = await fetch(
       `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`,
+      { signal: giveUpAfter(LOOKUP_LIMIT_MS) },
     )
     if (!resp.ok) throw new Error(String(resp.status))
     const data = await resp.json()
@@ -66,14 +76,14 @@ async function reverseGeocode({ lat, lng }: Coords): Promise<string | null> {
     placeCache.set(key, name)
     return name
   } catch {
-    placeCache.set(key, null)
     return null
   }
 }
 
 /** Best-effort place name for a file, or null if location can't be determined. */
 export async function resolveLocationTag(file: File): Promise<string | null> {
-  const coords = (await exifCoords(file)) ?? (await deviceCoords())
+  const isFresh = Date.now() - file.lastModified < FRESH_FILE_MS
+  const coords = (await exifCoords(file)) ?? (isFresh ? await deviceCoords() : null)
   if (!coords) return null
   return reverseGeocode(coords)
 }

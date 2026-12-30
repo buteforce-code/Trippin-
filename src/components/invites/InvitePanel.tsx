@@ -1,10 +1,15 @@
-import { useState } from 'react'
-import { useCreateInvite, useTripInvites } from '../../hooks/queries'
+import { useState, type CSSProperties } from 'react'
+import { useCreateInvite, useSetInviteActive, useTripInvites } from '../../hooks/queries'
+import { shortDateLabel } from '../../lib/time'
+import type { TripInvite } from '../../data/types'
+import { FIELD_LABEL, PRIMARY_BUTTON } from '../sheets/sheetStyles'
+import { ErrorNote } from '../ui/ErrorNote'
+import { LoadError } from '../ui/LoadError'
 import { MUTED_TEXT } from '../ui/a11y'
 import focus from '../ui/focus.module.css'
-import type { TripInvite } from '../../data/types'
 import { RoleBadge } from '../members/RoleBadge'
-import { inviteLink, inviteMessage, inviteUsesLabel, whatsappShareUrl } from './inviteLink'
+import { InviteShare } from './InviteShare'
+import { inviteStatus, inviteUsesLabel, type InviteStatus } from './inviteLink'
 
 interface InvitePanelProps {
   tripId: string
@@ -12,83 +17,60 @@ interface InvitePanelProps {
   tripName?: string
 }
 
-type CopyState = 'idle' | 'copied' | 'error'
-
-const linkBox = {
-  fontSize: 12,
-  fontWeight: 700,
-  color: 'var(--ink)',
-  background: 'var(--bg)',
-  border: '1.5px solid #e3efec',
-  borderRadius: 12,
-  padding: '10px 12px',
-  wordBreak: 'break-all' as const,
-}
-
-const actionBtn = {
-  flex: 1,
-  cursor: 'pointer',
-  fontFamily: "'Baloo 2',sans-serif",
-  fontWeight: 800,
-  fontSize: 12.5,
-  padding: '10px 8px',
-  borderRadius: 14,
-  textAlign: 'center' as const,
-  whiteSpace: 'nowrap' as const,
-}
-
-/** Native share when the browser supports it (mobile PWAs do). */
-function canNativeShare(): boolean {
-  return typeof navigator !== 'undefined' && typeof navigator.share === 'function'
-}
+const STATUS_LABEL: Record<InviteStatus, string> = { open: 'Open', off: 'Turned off', expired: 'Expired', used: 'Used up' }
+const SMALL_BUTTON: CSSProperties = { border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 12, padding: '10px 12px', borderRadius: 12, background: 'var(--bg)', color: 'var(--ink)' }
 
 /**
- * Route-Head-only invite tool: mints a `member` invite, surfaces the join link,
- * and offers WhatsApp / native share / copy. Existing invites list below with
- * their use counts.
+ * Route-Head-only invite tool: makes a link that lets people join as members, and
+ * lists every link so far. An open one can be shared again or turned off.
  */
 export function InvitePanel({ tripId, tripName }: InvitePanelProps) {
-  const { data: invites } = useTripInvites(tripId)
+  const { data: invites, error, refetch } = useTripInvites(tripId)
   const createInvite = useCreateInvite(tripId)
-  const [activeToken, setActiveToken] = useState<string | null>(null)
-  const [copyState, setCopyState] = useState<CopyState>('idle')
-  const [error, setError] = useState<string | null>(null)
+  const setActive = useSetInviteActive(tripId)
+  const [sharedId, setSharedId] = useState<string | null>(null)
 
-  const link = activeToken ? inviteLink(activeToken) : ''
-  const message = activeToken ? inviteMessage(link, tripName) : ''
-
-  const onCreate = async () => {
-    setError(null)
-    setCopyState('idle')
-    try {
-      const invite = await createInvite.mutateAsync({ role: 'member' })
-      setActiveToken(invite.token)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't create an invite. Try again.")
-    }
+  const onCreate = () => {
+    createInvite.mutate({ role: 'member' }, { onSuccess: (invite) => setSharedId(invite.id) })
   }
 
-  const onCopy = async () => {
-    if (!link) return
-    try {
-      await navigator.clipboard.writeText(link)
-      setCopyState('copied')
-      window.setTimeout(() => setCopyState('idle'), 1800)
-    } catch {
-      setCopyState('error')
-    }
+  const row = (invite: TripInvite) => {
+    const status = inviteStatus(invite)
+    const isOpen = status === 'open'
+    const isShared = isOpen && sharedId === invite.id
+    return (
+      <li key={invite.id} style={{ background: '#fff', borderRadius: 'var(--radius-md)', padding: '11px 14px', boxShadow: '0 4px 12px rgba(11,77,74,.05)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 800, color: isOpen ? 'var(--ink)' : MUTED_TEXT }}>
+              {STATUS_LABEL[status]} <RoleBadge role={invite.role} />
+            </div>
+            <div style={{ fontSize: 11.5, color: MUTED_TEXT, fontWeight: 600, marginTop: 3 }}>
+              Made {shortDateLabel(new Date(invite.createdAt))} · {inviteUsesLabel(invite)}
+            </div>
+          </div>
+          {isOpen && !isShared && (
+            <button type="button" onClick={() => setSharedId(invite.id)} className={`pressable ${focus.ring}`} style={SMALL_BUTTON}>
+              Share
+            </button>
+          )}
+          {(isOpen || status === 'off') && (
+            <button
+              type="button"
+              onClick={() => setActive.mutate({ id: invite.id, active: !invite.active })}
+              disabled={setActive.isPending}
+              className={`pressable ${focus.ring}`}
+              style={{ ...SMALL_BUTTON, color: isOpen ? '#c9402a' : 'var(--ink)' }}
+            >
+              {isOpen ? 'Turn off' : 'Turn on'}
+            </button>
+          )}
+        </div>
+        {isShared && <InviteShare token={invite.token} tripName={tripName} />}
+        <ErrorNote error={setActive.variables?.id === invite.id ? setActive.error : null} />
+      </li>
+    )
   }
-
-  const onNativeShare = async () => {
-    if (!canNativeShare()) return
-    try {
-      await navigator.share({ title: 'Join the trip', text: message, url: link })
-    } catch {
-      // User dismissed the share sheet — no action needed.
-    }
-  }
-
-  const existing = invites ?? []
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -97,90 +79,20 @@ export function InvitePanel({ tripId, tripName }: InvitePanelProps) {
         onClick={onCreate}
         disabled={createInvite.isPending}
         className={`pressable ${focus.ringOnDark}`}
-        style={{
-          border: 'none',
-          cursor: createInvite.isPending ? 'default' : 'pointer',
-          fontFamily: "'Baloo 2',sans-serif",
-          fontWeight: 800,
-          fontSize: 14,
-          padding: 13,
-          borderRadius: 16,
-          color: '#fff',
-          background: 'linear-gradient(135deg,var(--primary),var(--primary-d))',
-          boxShadow: '0 12px 24px var(--shadow)',
-          opacity: createInvite.isPending ? 0.65 : 1,
-        }}
+        style={{ ...PRIMARY_BUTTON, fontSize: 14, padding: 13, borderRadius: 16, opacity: createInvite.isPending ? 0.65 : 1 }}
       >
-        {createInvite.isPending ? 'Creating invite…' : activeToken ? 'New invite link' : '＋ Invite people'}
+        {createInvite.isPending ? 'Creating invite…' : '＋ New invite link'}
       </button>
+      <ErrorNote error={createInvite.error} />
 
-      {error && <div style={{ fontSize: 12, color: '#d14328', fontWeight: 700 }}>{error}</div>}
-
-      {activeToken && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={linkBox} aria-label="Invite link">{link}</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <a
-              href={whatsappShareUrl(message)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`pressable ${focus.ring}`}
-              style={{ ...actionBtn, textDecoration: 'none', border: 'none', background: '#25D366', color: '#fff' }}
-            >
-              WhatsApp
-            </a>
-            {canNativeShare() && (
-              <button
-                type="button"
-                onClick={onNativeShare}
-                className={`pressable ${focus.ring}`}
-                style={{ ...actionBtn, border: '1.5px solid var(--primary)', background: 'var(--tint)', color: 'var(--primary-d)' }}
-              >
-                Share
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onCopy}
-              className={`pressable ${focus.ring}`}
-              style={{ ...actionBtn, border: '1.5px solid #e3efec', background: 'var(--bg)', color: 'var(--ink)' }}
-            >
-              {copyState === 'copied' ? 'Copied ✓' : copyState === 'error' ? 'Copy failed' : 'Copy link'}
-            </button>
+      {!invites && error && <LoadError title="Couldn’t load the invite links" error={error} onRetry={() => void refetch()} />}
+      {invites && invites.length > 0 && (
+        <div>
+          <div style={{ ...FIELD_LABEL, marginBottom: 6 }}>Invite links</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: MUTED_TEXT, lineHeight: 1.45, marginBottom: 10 }}>
+            Anyone who has an open link can join this trip.
           </div>
-        </div>
-      )}
-
-      {existing.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
-          <div style={{ fontSize: 11.5, fontWeight: 800, color: MUTED_TEXT, textTransform: 'uppercase', letterSpacing: '.4px' }}>
-            Active invites
-          </div>
-          {existing.map((invite: TripInvite) => (
-            <div
-              key={invite.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                background: '#fff',
-                borderRadius: 'var(--radius-md)',
-                padding: '10px 14px',
-                boxShadow: '0 4px 12px rgba(11,77,74,.05)',
-                opacity: invite.active ? 1 : 0.55,
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {invite.token}
-                </div>
-                <div style={{ fontSize: 11, color: MUTED_TEXT, fontWeight: 600, marginTop: 2 }}>
-                  {inviteUsesLabel(invite)}{!invite.active && ' · revoked'}
-                </div>
-              </div>
-              <RoleBadge role={invite.role} />
-            </div>
-          ))}
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>{invites.map(row)}</ul>
         </div>
       )}
     </div>

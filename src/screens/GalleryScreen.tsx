@@ -1,21 +1,25 @@
 import { useMemo, useRef, useState } from 'react'
-import { useTripSnapshot, useUploadMedia } from '../hooks/queries'
+import { useTripSnapshot } from '../hooks/queries'
+import { useUploads } from '../hooks/uploads'
 import { useCountUp } from '../hooks/useCountUp'
 import { MediaTile } from '../components/gallery/MediaTile'
 import { CameraCapture } from '../components/gallery/CameraCapture'
+import { UploadFailures } from '../components/gallery/UploadFailures'
 import { FilterChips, type FilterChip } from '../components/ui/FilterChips'
 import { MUTED_TEXT } from '../components/ui/a11y'
 import focus from '../components/ui/focus.module.css'
 
 const FILTER_LABEL = { fontSize: 11, fontWeight: 800, letterSpacing: '.4px', textTransform: 'uppercase', color: MUTED_TEXT, margin: '8px 2px -6px' } as const
 
+/** The chosen filter, or everything once its last photo is gone. */
+const stillThere = (chips: readonly FilterChip[], key: string): string => (chips.some((chip) => chip.key === key) ? key : 'all')
+
 export function GalleryScreen() {
   const { data } = useTripSnapshot()
-  const uploadMedia = useUploadMedia()
+  const { uploads, send, forget } = useUploads()
   const t = useCountUp()
-  const [place, setPlace] = useState('all')
-  const [person, setPerson] = useState('all')
-  const [error, setError] = useState<string | null>(null)
+  const [chosenPlace, setPlace] = useState('all')
+  const [chosenPerson, setPerson] = useState('all')
   const [cameraOpen, setCameraOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -35,30 +39,26 @@ export function GalleryScreen() {
 
   if (!data) return null
 
+  const place = stillThere(placeChips, chosenPlace)
+  const person = stillThere(personChips, chosenPerson)
   const visibleMedia = data.media.filter(
     (m) => (place === 'all' || m.locationTag === place) && (person === 'all' || m.uploaderName === person),
   )
   const mediaCount = Math.round(data.media.length * t)
 
-  const onFiles = async (fileList: FileList | null) => {
-    const files = fileList ? Array.from(fileList) : []
-    if (!files.length) return
-    setError(null)
-    try {
-      // Location is auto-tagged from each file's GPS / device location.
-      await uploadMedia.mutateAsync({ files, stopKey: null })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Upload failed')
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = ''
-    }
+  const onTheirWay = uploads.filter((upload) => upload.status === 'pending').length
+  const failed = uploads.filter((upload) => upload.status === 'error')
+
+  const onFiles = (input: HTMLInputElement) => {
+    send(Array.from(input.files ?? [], (file) => ({ id: crypto.randomUUID(), file })))
+    input.value = '' // so that the same photo can be chosen again
   }
 
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 2px 12px' }}>
         <div style={{ fontSize: 24, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif" }}>Gallery</div>
-        <div style={{ fontSize: 12.5, fontWeight: 700, color: MUTED_TEXT }}>{mediaCount} items</div>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: MUTED_TEXT }}>{mediaCount} {data.media.length === 1 ? 'item' : 'items'}</div>
       </div>
 
       <input
@@ -67,32 +67,29 @@ export function GalleryScreen() {
         accept="image/*,video/*"
         multiple
         hidden
-        onChange={(e) => onFiles(e.target.files)}
+        onChange={(e) => onFiles(e.target)}
       />
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
-        disabled={uploadMedia.isPending}
         className={`pressable ${focus.ringOnDark}`}
-        style={{ width: '100%', textAlign: 'left', position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', gap: 11, border: 'none', cursor: uploadMedia.isPending ? 'default' : 'pointer', background: 'linear-gradient(135deg,var(--primary),var(--primary-d))', borderRadius: 18, padding: '13px 16px', color: '#fff', boxShadow: '0 12px 26px var(--shadow)' }}
+        style={{ width: '100%', textAlign: 'left', position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', gap: 11, border: 'none', cursor: 'pointer', background: 'linear-gradient(135deg,var(--primary),var(--primary-d))', borderRadius: 18, padding: '13px 16px', color: '#fff', boxShadow: '0 12px 26px var(--shadow)' }}
       >
         <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '46%', background: 'linear-gradient(100deg,transparent,rgba(255,255,255,.22),transparent)', animation: 'kshine 4.5s ease-in-out infinite' }} aria-hidden="true" />
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" style={{ position: 'relative', animation: uploadMedia.isPending ? 'kspin 1s linear infinite' : 'kfloat 3s ease-in-out infinite' }} aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" style={{ position: 'relative', animation: onTheirWay ? 'kspin 1s linear infinite' : 'kfloat 3s ease-in-out infinite' }} aria-hidden="true">
           <path d="M12 16V4M8 8l4-4 4 4" />
           <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
         </svg>
         <div style={{ position: 'relative', flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif" }}>
-            {uploadMedia.isPending ? 'Uploading originals…' : 'Upload to shared bucket'}
+            {onTheirWay ? `Uploading… ${onTheirWay} to go` : 'Upload to shared bucket'}
           </div>
-          <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.92 }}>Originals kept — iPhone 4K &amp; Android HQ, no compression</div>
+          <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.92 }}>
+            {onTheirWay ? 'Keep the app open. You can look around in the meantime.' : 'Originals kept — iPhone 4K & Android HQ, no compression'}
+          </div>
         </div>
       </button>
-      <div role="status" aria-live="polite">
-        {error && (
-          <div style={{ fontSize: 11.5, color: '#d14328', fontWeight: 700, marginTop: 8 }}>{error}</div>
-        )}
-      </div>
+      <UploadFailures failed={failed} onRetry={() => send(failed)} onDismiss={() => forget(failed.map((upload) => upload.id))} />
 
       {/* Auto location filter — only shown once at least one place exists. */}
       {placeChips.length > 1 && (
@@ -136,9 +133,7 @@ export function GalleryScreen() {
         ))}
       </div>
 
-      {cameraOpen && (
-        <CameraCapture onClose={() => setCameraOpen(false)} stopKey={null} />
-      )}
+      {cameraOpen && <CameraCapture onClose={() => setCameraOpen(false)} />}
     </div>
   )
 }

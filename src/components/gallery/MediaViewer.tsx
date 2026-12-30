@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { MediaItem, MediaViewSource } from '../../data/types'
-import { tripRepository } from '../../data'
+import { useViewSource } from '../../hooks/queries'
+import { errorMessage } from '../../lib/errors'
+import { useTheme } from '../../providers/ThemeProvider'
 import focus from '../ui/focus.module.css'
 
 interface MediaViewerProps {
@@ -11,6 +13,33 @@ interface MediaViewerProps {
   onClose: () => void
 }
 
+const FILL: CSSProperties = { maxWidth: '100%', maxHeight: '100%', borderRadius: 10 }
+const NOTE: CSSProperties = { color: '#fff', textAlign: 'center', fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 14, padding: 24 }
+const NOTE_ACTION: CSSProperties = { display: 'inline-block', marginTop: 14, border: 'none', cursor: 'pointer', color: '#fff', background: 'var(--primary-d)', borderRadius: 12, padding: '12px 18px', fontSize: 13.5, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", textDecoration: 'none' }
+
+/** The photo or video itself, or a way to open it elsewhere when this browser can't show it (iPhone HEIC, some 4K video). */
+function Original({ item, source, poster }: { item: MediaItem; source: MediaViewSource; poster?: string | null }) {
+  const [isUnreadable, setUnreadable] = useState(false)
+
+  if (isUnreadable) {
+    return (
+      <div style={NOTE}>
+        <div>This browser can’t show this {item.isVideo ? 'video' : 'photo'}.</div>
+        <a href={source.url} target="_blank" rel="noopener noreferrer" className={focus.ringOnDark} style={NOTE_ACTION}>
+          Open the original
+        </a>
+      </div>
+    )
+  }
+  if (source.kind === 'iframe') {
+    return <iframe src={source.url} title="Video" allow="autoplay; fullscreen" allowFullScreen style={{ width: '100%', height: '100%', border: 'none', borderRadius: 10, background: '#000' }} />
+  }
+  if (source.kind === 'video') {
+    return <video src={source.url} poster={poster ?? undefined} controls playsInline preload="metadata" onError={() => setUnreadable(true)} style={{ ...FILL, background: '#000' }} />
+  }
+  return <img src={source.url} alt={`Added by ${item.uploaderName ?? 'someone on the trip'}`} onError={() => setUnreadable(true)} style={{ ...FILL, objectFit: 'contain' }} />
+}
+
 /**
  * Full-screen inline viewer. Plays/shows the original where it lives — no
  * download. Supabase images/videos use a signed URL; large Drive videos embed
@@ -18,31 +47,17 @@ interface MediaViewerProps {
  * Portaled to <body> so it sits above the app shell + bottom nav.
  */
 export function MediaViewer({ item, poster, onClose }: MediaViewerProps) {
-  const [src, setSrc] = useState<MediaViewSource | null>(null)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [videoFailed, setVideoFailed] = useState(false)
+  const { data: source, error, refetch } = useViewSource(item)
+  const { theme } = useTheme()
+  const closeButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    let alive = true
-    // status starts as 'loading'; the viewer mounts fresh per item.
-    tripRepository
-      .getViewSource(item)
-      .then((s) => {
-        if (!alive) return
-        if (s) {
-          setSrc(s)
-          setStatus('ready')
-        } else {
-          setStatus('error')
-        }
-      })
-      .catch(() => {
-        if (alive) setStatus('error')
-      })
+    const opener = document.activeElement
+    closeButton.current?.focus({ preventScroll: true })
     return () => {
-      alive = false
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
     }
-  }, [item])
+  }, [])
 
   // Close on Escape.
   useEffect(() => {
@@ -58,6 +73,7 @@ export function MediaViewer({ item, poster, onClose }: MediaViewerProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Media viewer"
+      data-theme={theme} // the colours are set on the frame, which this sits outside of
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -75,13 +91,10 @@ export function MediaViewer({ item, poster, onClose }: MediaViewerProps) {
         animation: 'kfade .2s ease',
       }}
     >
-      {/* Close */}
       <button
+        ref={closeButton}
         type="button"
-        onClick={(e) => {
-          e.stopPropagation()
-          onClose()
-        }}
+        onClick={onClose}
         aria-label="Close viewer"
         className={`pressable ${focus.ringOnDark}`}
         style={{
@@ -108,62 +121,25 @@ export function MediaViewer({ item, poster, onClose }: MediaViewerProps) {
         </svg>
       </button>
 
-      {status === 'loading' && (
-        <span
-          aria-label="Loading"
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: '50%',
-            border: '3px solid rgba(255,255,255,.3)',
-            borderTopColor: '#fff',
-            display: 'inline-block',
-            animation: 'kspin 1s linear infinite',
-          }}
-        />
-      )}
-
-      {status === 'error' && (
-        <div style={{ color: '#fff', textAlign: 'center', fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 14, padding: 24 }}>
-          Couldn&apos;t load this media. Try again in a moment.
-        </div>
-      )}
-
-      {status === 'ready' && src && (
-        <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          {src.kind === 'image' && (
-            <img src={src.url} alt={item.uploaderName ?? 'Photo'} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 10 }} />
-          )}
-          {src.kind === 'video' && !videoFailed && (
-            <video
-              src={src.url}
-              poster={poster ?? undefined}
-              controls
-              playsInline
-              preload="metadata"
-              onError={() => setVideoFailed(true)}
-              style={{ maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto', borderRadius: 10, background: '#000' }}
-            />
-          )}
-          {src.kind === 'video' && videoFailed && (
-            <div style={{ color: '#fff', textAlign: 'center', fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 14, padding: 24 }}>
-              <div>This video couldn&apos;t play here.</div>
-              <a href={src.url} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: 12, color: '#fff', background: 'var(--primary)', borderRadius: 12, padding: '10px 16px', fontSize: 13, textDecoration: 'none' }}>
-                Open video
-              </a>
-            </div>
-          )}
-          {src.kind === 'iframe' && (
-            <iframe
-              src={src.url}
-              title="Video"
-              allow="autoplay; fullscreen"
-              allowFullScreen
-              style={{ width: '100%', height: '100%', border: 'none', borderRadius: 10, background: '#000' }}
-            />
-          )}
-        </div>
-      )}
+      {/* Taps on the photo or a button in here should not close the viewer. */}
+      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', width: source?.kind === 'iframe' ? '100%' : undefined, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        {source ? (
+          <Original item={item} source={source} poster={poster} />
+        ) : error ? (
+          <div role="alert" style={NOTE}>
+            <div>{errorMessage(error)}</div>
+            <button type="button" onClick={() => void refetch()} className={`pressable ${focus.ringOnDark}`} style={NOTE_ACTION}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <span
+            role="status"
+            aria-label="Loading"
+            style={{ width: 38, height: 38, borderRadius: '50%', border: '3px solid rgba(255,255,255,.3)', borderTopColor: '#fff', display: 'inline-block', animation: 'kspin 1s linear infinite' }}
+          />
+        )}
+      </div>
     </div>,
     document.body,
   )

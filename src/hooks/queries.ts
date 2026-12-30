@@ -7,12 +7,14 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   Announcement,
+  AnnouncementChange,
   CreateInviteInput,
   CreateTripInput,
   Expense,
   InviteInfo,
   JoinTripInput,
   MediaItem,
+  MediaViewSource,
   MemberDetail,
   MemberRole,
   NewExpenseInput,
@@ -26,7 +28,6 @@ import type {
   TripSnapshot,
   UpdateExpenseInput,
   UpdatePaymentInput,
-  UploadMediaInput,
 } from '../data/types'
 import { tripRepository } from '../data'
 import { isUnreachable } from '../lib/errors'
@@ -173,13 +174,17 @@ export function useDeletePayment(): PoolMutation<Payment> {
   return usePoolWrite(({ tripId, input, isRetry }) => tripRepository.deletePayment(tripId, input, isRetry))
 }
 
-export function useUploadMedia() {
+/** Deletes a photo or video. Sending new ones lives in uploads.ts. */
+export function useDeleteMedia() {
   const qc = useQueryClient()
-  const { currentTripId } = useTrip()
-  return useMutation({
-    mutationFn: (input: UploadMediaInput) =>
-      tripRepository.uploadMedia(currentTripId as string, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) }),
+  return useMutation<void, Error, { tripId: string; item: MediaItem }>({
+    mutationFn: ({ item }) => tripRepository.deleteMedia(item),
+    // Off the screen at once, so that nobody taps a photo that is no longer there.
+    onSuccess: (_done, { tripId, item }) =>
+      qc.setQueryData<TripSnapshot>(tripKeys.snapshot(tripId), (old) => old && { ...old, media: old.media.filter((m) => m.id !== item.id) }),
+    onSettled: (_done, _error, { tripId }) => {
+      void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
+    },
   })
 }
 
@@ -247,6 +252,22 @@ export function usePostAnnouncement(tripId: string | null) {
   })
 }
 
+export function useUpdateAnnouncement(tripId: string | null) {
+  const qc = useQueryClient()
+  return useMutation<void, Error, { id: string; change: AnnouncementChange }>({
+    mutationFn: ({ id, change }) => tripRepository.updateAnnouncement(id, change),
+    onSettled: () => qc.invalidateQueries({ queryKey: tripKeys.announcements(tripId) }),
+  })
+}
+
+export function useDeleteAnnouncement(tripId: string | null) {
+  const qc = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => tripRepository.deleteAnnouncement(id),
+    onSettled: () => qc.invalidateQueries({ queryKey: tripKeys.announcements(tripId) }),
+  })
+}
+
 // ── Invites ──────────────────────────────────────────────────────────────
 
 export function useTripInvites(tripId: string | null) {
@@ -261,11 +282,25 @@ export function useCreateInvite(tripId: string | null) {
   const qc = useQueryClient()
   return useMutation<TripInvite, Error, CreateInviteInput>({
     mutationFn: (input) => tripRepository.createInvite(tripId as string, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.invites(tripId) }),
+    onSuccess: (invite) => {
+      qc.setQueryData<TripInvite[]>(tripKeys.invites(tripId), (old = []) => [invite, ...old])
+      void qc.invalidateQueries({ queryKey: tripKeys.invites(tripId) })
+    },
+  })
+}
+
+export function useSetInviteActive(tripId: string | null) {
+  const qc = useQueryClient()
+  return useMutation<void, Error, { id: string; active: boolean }>({
+    mutationFn: ({ id, active }) => tripRepository.setInviteActive(id, active),
+    onSettled: () => qc.invalidateQueries({ queryKey: tripKeys.invites(tripId) }),
   })
 }
 
 // ── Media URLs ─────────────────────────────────────────────────────────────
+
+/** Signed links last an hour. Ask for a new one comfortably before that. */
+const LINK_KEPT_MS = 50 * 60 * 1000
 
 /** Resolves a signed thumbnail URL for a tile (null → tile shows its gradient). */
 export function useThumbUrl(item: MediaItem) {
@@ -273,6 +308,15 @@ export function useThumbUrl(item: MediaItem) {
     queryKey: ['media', 'thumb', item.id, item.thumbPath],
     queryFn: () => tripRepository.getThumbUrl(item),
     enabled: Boolean(item.thumbPath),
-    staleTime: 50 * 60 * 1000, // signed URLs last 1h; refetch comfortably before expiry
+    staleTime: LINK_KEPT_MS,
+  })
+}
+
+/** Resolves what the full-screen viewer shows for a photo or video. */
+export function useViewSource(item: MediaItem) {
+  return useQuery<MediaViewSource>({
+    queryKey: ['media', 'view', item.id],
+    queryFn: () => tripRepository.getViewSource(item),
+    staleTime: LINK_KEPT_MS,
   })
 }

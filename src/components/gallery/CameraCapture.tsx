@@ -1,24 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useUploadMedia } from '../../hooks/queries'
+import { useUploads } from '../../hooks/uploads'
+import { useTheme } from '../../providers/ThemeProvider'
+import { ErrorNote } from '../ui/ErrorNote'
 import focus from '../ui/focus.module.css'
 
 interface CameraCaptureProps {
   /** Close the camera (parent unmounts this component). */
   onClose: () => void
-  /** Active gallery stop filter — null tags the shot to the whole trip. */
-  stopKey: string | null
 }
 
 type FacingMode = 'environment' | 'user'
 
-/** Status drives the on-screen messaging + which UI we render. */
-type Status =
+/** What the camera is doing. Once there is a shot, the review of that shot covers it. */
+type CameraStatus =
   | 'starting' // requesting the live stream
   | 'live' // preview running, ready to shoot
-  | 'review' // a frame was captured — preview it before posting
-  | 'posting' // uploading the captured frame
-  | 'posted' // brief "Posted!" confirmation
   | 'denied' // permission refused — offer native fallback
   | 'unsupported' // getUserMedia missing — offer native fallback
 
@@ -30,6 +27,7 @@ const TOP_INSET = 'calc(env(safe-area-inset-top, 0px) + 14px)'
 
 /** A captured still plus its object URL, kept together so we can revoke cleanly. */
 interface Shot {
+  id: string
   file: File
   url: string
 }
@@ -44,17 +42,23 @@ interface Shot {
  * is unavailable or the user denies permission, so phones still work. All
  * MediaStream tracks are stopped on unmount/close so the camera light never
  * leaks, and the captured object URL is revoked to avoid leaking blob memory.
+ *
+ * Closing it while a shot is being posted is fine: the gallery takes over from there.
  */
-export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
-  const uploadMedia = useUploadMedia()
+export function CameraCapture({ onClose }: CameraCaptureProps) {
+  const { uploads, send, forget } = useUploads()
+  const { theme } = useTheme()
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const fallbackInputRef = useRef<HTMLInputElement>(null)
   const [facing, setFacing] = useState<FacingMode>('environment')
   const [shot, setShot] = useState<Shot | null>(null)
+  const upload = uploads.find(({ id }) => id === shot?.id)
+  const isPosting = upload?.status === 'pending'
+  const isPosted = upload?.status === 'success'
   const supportsGetUserMedia =
     typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia)
-  const [status, setStatus] = useState<Status>(supportsGetUserMedia ? 'starting' : 'unsupported')
+  const [status, setStatus] = useState<CameraStatus>(supportsGetUserMedia ? 'starting' : 'unsupported')
 
   /** Stop every track so the OS camera indicator turns off immediately. */
   const stopStream = useCallback(() => {
@@ -66,8 +70,7 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
     if (videoRef.current) videoRef.current.srcObject = null
   }, [])
 
-  // (Re)acquire the stream whenever the facing mode changes while live. We skip
-  // re-acquiring while reviewing/posting so flipping is a no-op there.
+  // (Re)acquire the stream whenever the facing mode changes.
   useEffect(() => {
     // `status` already initialises to 'unsupported' when getUserMedia is absent.
     if (!supportsGetUserMedia) return
@@ -124,6 +127,9 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
     setFacing((prev) => (prev === 'environment' ? 'user' : 'environment'))
   }, [])
 
+  /** Keep a picture on screen until it is posted or retaken. */
+  const hold = useCallback((file: File) => setShot({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) }), [])
+
   /** Draw the current video frame to a canvas, hold it for review. */
   const shoot = useCallback(() => {
     const video = videoRef.current
@@ -146,63 +152,36 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
 
     canvas.toBlob(
       (blob) => {
-        if (!blob) return
-        const file = new File([blob], `instant-${Date.now()}.jpg`, { type: 'image/jpeg' })
-        setShot({ file, url: URL.createObjectURL(file) })
-        setStatus('review')
+        if (blob) hold(new File([blob], `instant-${Date.now()}.jpg`, { type: 'image/jpeg' }))
       },
       'image/jpeg',
       JPEG_QUALITY,
     )
-  }, [facing, status])
+  }, [facing, hold, status])
 
   /** Discard the captured frame and return to the live preview. */
-  const retake = useCallback(() => {
+  const retake = () => {
+    if (shot) forget([shot.id])
     setShot(null)
-    setStatus('live')
-  }, [])
-
-  /** Push the reviewed shot into the shared gallery bucket, then close. */
-  const post = useCallback(async () => {
-    if (!shot) return
-    setStatus('posting')
-    try {
-      await uploadMedia.mutateAsync({ files: [shot.file], stopKey })
-      setStatus('posted')
-    } catch {
-      // Re-arm review so the user can retry or retake.
-      setStatus('review')
-    }
-  }, [shot, stopKey, uploadMedia])
+  }
 
   // After a successful post, hold the confirmation briefly, then close.
   useEffect(() => {
-    if (status !== 'posted') return
+    if (!isPosted) return
     const id = window.setTimeout(handleClose, POSTED_HOLD_MS)
     return () => window.clearTimeout(id)
-  }, [status, handleClose])
+  }, [isPosted, handleClose])
 
   /** Native OS-camera fallback (denied / unsupported paths). */
-  const onFallbackFile = useCallback(
-    async (fileList: FileList | null) => {
-      const file = fileList?.[0]
-      if (!file) return
-      setStatus('posting')
-      try {
-        await uploadMedia.mutateAsync({ files: [file], stopKey })
-        setStatus('posted')
-      } catch {
-        setStatus('denied')
-      }
-    },
-    [stopKey, uploadMedia],
-  )
+  const onFallbackFile = (input: HTMLInputElement) => {
+    const file = input.files?.[0]
+    if (file) hold(file)
+    input.value = '' // so that a retake can hand over the same file name again
+  }
 
-  const isLive = status === 'live'
-  const isReview = status === 'review'
-  const isPosting = status === 'posting'
-  const isStarting = status === 'starting'
-  const showFallback = status === 'denied' || status === 'unsupported'
+  const isLive = !shot && status === 'live'
+  const isStarting = !shot && status === 'starting'
+  const showFallback = !shot && (status === 'denied' || status === 'unsupported')
   const isFront = facing === 'user'
 
   // Portal to <body> so the overlay escapes the MobileFrame shell. Rendered
@@ -213,6 +192,7 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
       role="dialog"
       aria-modal="true"
       aria-label="In-app camera"
+      data-theme={theme} // the colours are set on the frame, which this sits outside of
       style={{
         // Full-screen overlay above the bottom nav. Pinned to the centered
         // mobile-frame column so it fills the 430px frame and ignores gallery scroll.
@@ -237,7 +217,7 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
         accept="image/*"
         capture="environment"
         hidden
-        onChange={(e) => void onFallbackFile(e.target.files)}
+        onChange={(e) => onFallbackFile(e.target)}
       />
 
       {/* Live preview — kept mounted so the stream survives review/posting. */}
@@ -257,12 +237,12 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
           transform: isFront ? 'scaleX(-1)' : 'none',
           background: '#000',
           // Hidden under the review still and the fallback backdrop.
-          opacity: showFallback || isReview ? 0 : 1,
+          opacity: showFallback || shot ? 0 : 1,
         }}
       />
 
       {/* Captured still under review (sits over the paused video). */}
-      {shot && (isReview || isPosting || status === 'posted') && (
+      {shot && (
         <img
           src={shot.url}
           alt="Captured photo preview"
@@ -497,14 +477,11 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
       )}
 
       {/* REVIEW controls: Retake + Post, shown over the captured still. */}
-      {(isReview || isPosting) && shot && (
+      {shot && !isPosted && (
         <div
           style={{
             position: 'relative',
             zIndex: 2,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
             paddingLeft: 22,
             paddingRight: 22,
             paddingTop: 22,
@@ -512,74 +489,76 @@ export function CameraCapture({ onClose, stopKey }: CameraCaptureProps) {
             background: 'linear-gradient(transparent,rgba(0,0,0,.6))',
           }}
         >
-          <button
-            type="button"
-            onClick={retake}
-            disabled={isPosting}
-            aria-label="Retake photo"
-            className={`pressable ${focus.ringOnDark}`}
-            style={{
-              flex: 1,
-              border: '2px solid rgba(255,255,255,.85)',
-              cursor: isPosting ? 'default' : 'pointer',
-              background: 'rgba(0,0,0,.35)',
-              borderRadius: 16,
-              padding: '14px 16px',
-              color: '#fff',
-              fontSize: 14,
-              fontWeight: 800,
-              fontFamily: "'Baloo 2',sans-serif",
-              backdropFilter: 'blur(4px)',
-              opacity: isPosting ? 0.55 : 1,
-            }}
-          >
-            Retake
-          </button>
-          <button
-            type="button"
-            onClick={() => void post()}
-            disabled={isPosting}
-            aria-label="Post photo to the gallery"
-            className={`pressable ${focus.ring}`}
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              border: 'none',
-              cursor: isPosting ? 'default' : 'pointer',
-              background: 'linear-gradient(135deg,var(--primary),var(--primary-d))',
-              borderRadius: 16,
-              padding: '14px 16px',
-              color: '#fff',
-              fontSize: 14,
-              fontWeight: 800,
-              fontFamily: "'Baloo 2',sans-serif",
-              boxShadow: '0 10px 22px var(--shadow)',
-            }}
-          >
-            {isPosting && (
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 16,
-                  height: 16,
-                  borderRadius: '50%',
-                  border: '2px solid rgba(255,255,255,.45)',
-                  borderTopColor: '#fff',
-                  display: 'inline-block',
-                  animation: 'kspin 1s linear infinite',
-                }}
-              />
-            )}
-            {isPosting ? 'Posting…' : 'Post'}
-          </button>
+          <ErrorNote error={upload?.error} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button
+              type="button"
+              onClick={retake}
+              disabled={isPosting}
+              aria-label="Retake photo"
+              className={`pressable ${focus.ringOnDark}`}
+              style={{
+                flex: 1,
+                border: '2px solid rgba(255,255,255,.85)',
+                cursor: isPosting ? 'default' : 'pointer',
+                background: 'rgba(0,0,0,.35)',
+                borderRadius: 16,
+                padding: '14px 16px',
+                color: '#fff',
+                fontSize: 14,
+                fontWeight: 800,
+                fontFamily: "'Baloo 2',sans-serif",
+                backdropFilter: 'blur(4px)',
+                opacity: isPosting ? 0.55 : 1,
+              }}
+            >
+              Retake
+            </button>
+            <button
+              type="button"
+              onClick={() => send([shot])}
+              disabled={isPosting}
+              className={`pressable ${focus.ring}`}
+              style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                border: 'none',
+                cursor: isPosting ? 'default' : 'pointer',
+                background: 'linear-gradient(135deg,var(--primary),var(--primary-d))',
+                borderRadius: 16,
+                padding: '14px 16px',
+                color: '#fff',
+                fontSize: 14,
+                fontWeight: 800,
+                fontFamily: "'Baloo 2',sans-serif",
+                boxShadow: '0 10px 22px var(--shadow)',
+              }}
+            >
+              {isPosting && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: '50%',
+                    border: '2px solid rgba(255,255,255,.45)',
+                    borderTopColor: '#fff',
+                    display: 'inline-block',
+                    animation: 'kspin 1s linear infinite',
+                  }}
+                />
+              )}
+              {isPosting ? 'Posting…' : upload?.error ? 'Try again' : 'Post'}
+            </button>
+          </div>
         </div>
       )}
 
       {/* "Posted!" confirmation toast. */}
-      {status === 'posted' && (
+      {isPosted && (
         <div
           role="status"
           aria-live="polite"
