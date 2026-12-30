@@ -4,6 +4,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query'
 import { registerSW } from 'virtual:pwa-register'
+import { fetchEverything } from './later'
 
 const CHECK_AGAIN_MS = 3_000
 
@@ -11,17 +12,27 @@ const CHECK_AGAIN_MS = 3_000
 function isInUse(client: QueryClient): boolean {
   const isUnsaved = client.getMutationCache().getAll().some(({ state }) => state.status === 'pending' || state.status === 'error')
   const fields = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')]
-  // A photo picker or camera app takes the focus away, and hands over what was chosen on return.
-  const isChoosing = !document.hasFocus() && fields.some((field) => field.type === 'file')
-  return isUnsaved || isChoosing || fields.some((field) => field.value !== '') || document.querySelector('[role="dialog"], [data-unsaved]') !== null
+  return isUnsaved || fields.some((field) => field.value !== '') || document.querySelector('[role="dialog"], [data-unsaved]') !== null
 }
 
-function reloadWhenFree(client: QueryClient, reload: () => void): void {
-  if (!isInUse(client)) return reload()
+/** Whether a photo picker or the phone's camera is open. What was chosen can arrive long after it closes. */
+function followPickers(): () => boolean {
+  let isChoosing = false
+  const turn = (to: boolean) => ({ target }: Event) => {
+    if (target instanceof HTMLInputElement && target.type === 'file') isChoosing = to
+  }
+  document.addEventListener('click', turn(true), true)
+  document.addEventListener('change', turn(false), true)
+  document.addEventListener('cancel', turn(false), true)
+  return () => isChoosing
+}
+
+function reloadWhenFree(isBusy: () => boolean, reload: () => void): void {
+  if (!isBusy()) return reload()
   let wasFree = false
   const timer = setInterval(() => {
-    const isFree = !isInUse(client)
-    // Twice in a row, because chosen photos arrive a moment after the return from the picker.
+    const isFree = !isBusy()
+    // Twice in a row, so as not to come between two steps, such as a payment and its undo.
     if (isFree && wasFree) {
       clearInterval(timer)
       reload()
@@ -31,13 +42,16 @@ function reloadWhenFree(client: QueryClient, reload: () => void): void {
 }
 
 export function keepUpToDate(client: QueryClient, reload = () => window.location.reload()): void {
+  const isChoosing = followPickers()
+  const isBusy = () => isChoosing() || isInUse(client)
   registerSW({
     immediate: true,
-    onNeedReload: () => reloadWhenFree(client, reload),
-    // A phone can keep the app open for days, so look for a newer version each time it comes back to the screen.
+    onNeedReload: () => reloadWhenFree(isBusy, reload),
     onRegisteredSW: (_url, registration) => {
+      void navigator.serviceWorker.ready.then(fetchEverything)
+      // A phone can keep the app open for days, so look for a newer version each time it comes back to the screen.
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && !isInUse(client)) void registration?.update().catch(() => undefined)
+        if (document.visibilityState === 'visible' && !isBusy()) void registration?.update().catch(() => undefined)
       })
     },
   })

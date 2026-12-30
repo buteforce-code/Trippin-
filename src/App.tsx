@@ -4,21 +4,22 @@ import { MobileFrame } from './components/shell/MobileFrame'
 import { TripGate } from './components/TripGate'
 import { BrandSplash } from './components/motion/BrandSplash'
 import { MyTripsScreen } from './screens/MyTripsScreen'
+import { later } from './lib/later'
 import { pendingInvite } from './lib/pendingInvite'
 
 // Route-level code splitting: each per-trip screen ships as its own chunk.
-const HomeScreen = lazy(() => import('./screens/HomeScreen').then((m) => ({ default: m.HomeScreen })))
-const MoneyScreen = lazy(() => import('./screens/MoneyScreen').then((m) => ({ default: m.MoneyScreen })))
-const TripScreen = lazy(() => import('./screens/TripScreen').then((m) => ({ default: m.TripScreen })))
-const GalleryScreen = lazy(() => import('./screens/GalleryScreen').then((m) => ({ default: m.GalleryScreen })))
-const TripsScreen = lazy(() => import('./screens/TripsScreen').then((m) => ({ default: m.TripsScreen })))
-const AnnouncementsScreen = lazy(() => import('./screens/AnnouncementsScreen').then((m) => ({ default: m.AnnouncementsScreen })))
+const HomeScreen = lazy(later(() => import('./screens/HomeScreen').then((m) => ({ default: m.HomeScreen }))))
+const MoneyScreen = lazy(later(() => import('./screens/MoneyScreen').then((m) => ({ default: m.MoneyScreen }))))
+const TripScreen = lazy(later(() => import('./screens/TripScreen').then((m) => ({ default: m.TripScreen }))))
+const GalleryScreen = lazy(later(() => import('./screens/GalleryScreen').then((m) => ({ default: m.GalleryScreen }))))
+const TripsScreen = lazy(later(() => import('./screens/TripsScreen').then((m) => ({ default: m.TripsScreen }))))
+const AnnouncementsScreen = lazy(later(() => import('./screens/AnnouncementsScreen').then((m) => ({ default: m.AnnouncementsScreen }))))
 
 // Setup / onboarding screens render full-page (their own background), so they
 // live outside the MobileFrame shell and outside the trip gate.
-const CreateTripScreen = lazy(() => import('./screens/CreateTripScreen').then((m) => ({ default: m.CreateTripScreen })))
-const JoinTripScreen = lazy(() => import('./screens/JoinTripScreen').then((m) => ({ default: m.JoinTripScreen })))
-const OnboardingScreen = lazy(() => import('./screens/OnboardingScreen').then((m) => ({ default: m.OnboardingScreen })))
+const CreateTripScreen = lazy(later(() => import('./screens/CreateTripScreen').then((m) => ({ default: m.CreateTripScreen }))))
+const JoinTripScreen = lazy(later(() => import('./screens/JoinTripScreen').then((m) => ({ default: m.JoinTripScreen }))))
+const OnboardingScreen = lazy(later(() => import('./screens/OnboardingScreen').then((m) => ({ default: m.OnboardingScreen }))))
 
 /** `/` is also where Google sends people back to, so an invite they had opened carries on from here. */
 function Landing() {

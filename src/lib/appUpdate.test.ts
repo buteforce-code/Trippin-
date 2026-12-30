@@ -1,6 +1,7 @@
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keepUpToDate } from './appUpdate'
+import { later } from './later'
 
 interface Options {
   onNeedReload: () => void
@@ -28,7 +29,7 @@ const wait = () => vi.advanceTimersByTimeAsync(10_000)
 
 beforeEach(() => {
   vi.useFakeTimers()
-  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.stubGlobal('navigator', { serviceWorker: { ready: Promise.resolve() } })
   reload.mockReset()
   registerSW.mockReset()
   client = new QueryClient()
@@ -37,7 +38,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
-  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
@@ -86,17 +87,28 @@ describe('a new version', () => {
     expect(reload).toHaveBeenCalledOnce()
   })
 
-  it('does not come while photos are being chosen, nor before they have arrived', async () => {
-    document.body.innerHTML = '<input type="file">'
-    vi.mocked(document.hasFocus).mockReturnValue(false)
+  it.each(['change', 'cancel'])('does not come while photos are being chosen, until the picker reports a %s', async (end) => {
+    document.body.innerHTML = '<input type="file" hidden>'
+    const picker = document.querySelector('input') as HTMLInputElement
+    picker.click()
     options.onNeedReload()
     await wait()
-    vi.mocked(document.hasFocus).mockReturnValue(true)
-    await vi.advanceTimersByTimeAsync(3_000)
     expect(reload).not.toHaveBeenCalled()
-    save() // the chosen photo starts to upload
+    picker.dispatchEvent(new Event(end, { bubbles: true }))
     await wait()
-    expect(reload).not.toHaveBeenCalled()
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('finds every screen already loaded, because it takes the old files away', async () => {
+    const screen = vi.fn().mockResolvedValue('screen')
+    const gone = vi.fn().mockRejectedValue(new Error('offline'))
+    later(screen)
+    later(gone)
+    expect(screen).not.toHaveBeenCalled()
+    options.onRegisteredSW('/sw.js', { update: vi.fn().mockResolvedValue(undefined) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen).toHaveBeenCalledOnce()
+    expect(gone).toHaveBeenCalledOnce()
   })
 
   it('is looked for on every return to the app, unless something is going on', async () => {

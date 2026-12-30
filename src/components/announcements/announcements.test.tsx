@@ -26,6 +26,10 @@ describe('writing an announcement', () => {
     expect(await screen.findByText(/can’t reach the server/i)).toBeInTheDocument()
     expect(box).toHaveValue(' Bus at 6 ')
 
+    // Changing something and changing it back leaves the same post.
+    fireEvent.click(button(/pin/i))
+    fireEvent.click(button(/pinned/i))
+    fireEvent.change(box, { target: { value: 'Bus at 6' } })
     fireEvent.click(button(/^post$/i))
     await waitFor(() => expect(box).toHaveValue(''))
     const [first, second] = repo.postAnnouncement.mock.calls.map(([, input]) => input)
@@ -52,13 +56,13 @@ describe('writing an announcement', () => {
   it('starts a new post after one went through', async () => {
     show(<AnnouncementComposer tripId="t1" />)
     const box = screen.getByRole('textbox')
-    for (const text of ['One', 'Two']) {
+    for (const text of ['One', 'Two', 'Two']) {
       fireEvent.change(box, { target: { value: text } })
       fireEvent.click(button(/^post$/i))
       await waitFor(() => expect(box).toHaveValue(''))
     }
     const ids = repo.postAnnouncement.mock.calls.map(([, input]) => input.id)
-    expect(new Set(ids).size).toBe(2)
+    expect(new Set(ids).size).toBe(3)
   })
 })
 

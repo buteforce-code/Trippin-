@@ -9,20 +9,29 @@ interface AnnouncementComposerProps {
   tripId: string | null
 }
 
-const blank = (): PostAnnouncementInput => ({ id: crypto.randomUUID(), body: '', pinned: false })
+const BLANK = { body: '', pinned: false }
 
 /** Compose box for Route Head / Assistant: textarea + Pin toggle + Post button. */
 export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
   const post = usePostAnnouncement(tripId)
-  const [draft, setDraft] = useState(blank)
-  const { body, pinned } = draft
-  /** The id stands for these exact words. Sent again they are the same post, and other words are a new one. */
-  const rewrite = (change: Partial<PostAnnouncementInput>) => setDraft((old) => ({ ...old, ...change, id: crypto.randomUUID() }))
+  const [draft, setDraft] = useState(BLANK)
+  /** What went out last without a clear answer. The same words again are the same post, and other words are a new one. */
+  const [sent, setSent] = useState<PostAnnouncementInput | null>(null)
+  const { pinned } = draft
 
-  const trimmed = body.trim()
-  const canPost = trimmed.length > 0 && !post.isPending
+  const body = draft.body.trim()
+  const canPost = body.length > 0 && !post.isPending
 
-  const handlePost = () => post.mutate({ ...draft, body: trimmed }, { onSuccess: () => setDraft(blank()) })
+  const handlePost = () => {
+    const input = sent?.body === body && sent.pinned === pinned ? sent : { id: crypto.randomUUID(), body, pinned }
+    setSent(input)
+    post.mutate(input, {
+      onSuccess: () => {
+        setDraft(BLANK)
+        setSent(null)
+      },
+    })
+  }
 
   return (
     <div
@@ -50,8 +59,8 @@ export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
       </label>
       <textarea
         id="announcement-body"
-        value={body}
-        onChange={(e) => rewrite({ body: e.target.value })}
+        value={draft.body}
+        onChange={(e) => setDraft({ ...draft, body: e.target.value })}
         readOnly={post.isPending}
         placeholder="Share an update with the group…"
         rows={3}
@@ -77,7 +86,7 @@ export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 13 }}>
         <button
           type="button"
-          onClick={() => rewrite({ pinned: !pinned })}
+          onClick={() => setDraft({ ...draft, pinned: !pinned })}
           disabled={post.isPending}
           aria-pressed={pinned}
           className={`pressable ${focus.ring}`}

@@ -1,4 +1,5 @@
 import type { DetailedError } from 'tus-js-client'
+import { later } from './later'
 import { supabase } from './supabase'
 import { watchForStall } from './timeout'
 
@@ -8,6 +9,8 @@ interface ResumableParams {
   file: File
   contentType: string
 }
+
+const loadTus = later(() => import('tus-js-client'))
 
 /** A connection can go quiet without ever failing, and every later photo waits behind this one. */
 export const STALL_LIMIT_MS = 90_000
@@ -33,8 +36,7 @@ export async function resumableUpload({ bucket, objectName, file, contentType }:
   if (!data.session) throw new Error('You must be signed in to upload')
   const authorization = `Bearer ${data.session.access_token}`
 
-  // Loaded on demand so the TUS client isn't in the initial bundle.
-  const { Upload } = await import('tus-js-client')
+  const { Upload } = await loadTus()
 
   await new Promise<void>((resolve, reject) => {
     const watch = watchForStall(STALL_LIMIT_MS, () => {
