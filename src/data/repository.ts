@@ -61,12 +61,13 @@ export interface TripRepository {
   // ── Per-trip writes ──────────────────────────────────────────────────────
   // Every pool write adds an activity-log line and returns its own undo. Changes and
   // removals take the row as it was on screen, and are refused if it has moved on.
+  // `isRetry` says that the last try got no answer, so it may have gone through.
   addExpense(tripId: string, input: NewExpenseInput): Promise<PoolWrite>
-  updateExpense(tripId: string, input: UpdateExpenseInput): Promise<PoolWrite>
-  deleteExpense(tripId: string, expense: Expense): Promise<PoolWrite>
+  updateExpense(tripId: string, input: UpdateExpenseInput, isRetry: boolean): Promise<PoolWrite>
+  deleteExpense(tripId: string, expense: Expense, isRetry: boolean): Promise<PoolWrite>
   recordPayment(tripId: string, input: NewPaymentInput): Promise<PoolWrite>
-  updatePayment(tripId: string, input: UpdatePaymentInput): Promise<PoolWrite>
-  deletePayment(tripId: string, payment: Payment): Promise<PoolWrite>
+  updatePayment(tripId: string, input: UpdatePaymentInput, isRetry: boolean): Promise<PoolWrite>
+  deletePayment(tripId: string, payment: Payment, isRetry: boolean): Promise<PoolWrite>
 
   /** Upload original media (untouched) + a generated thumbnail to the shared bucket. */
   uploadMedia(tripId: string, input: UploadMediaInput): Promise<void>
@@ -80,7 +81,7 @@ export interface TripRepository {
   /** Change a member's role (route_head only in production). */
   setMemberRole(memberId: string, role: MemberRole): Promise<void>
 
-  /** Take someone off the trip (route_head only). Refused for the last route_head. */
+  /** Take someone off the trip (route_head only). Refused for the last route_head, and for anyone with payments. */
   removeMember(memberId: string): Promise<void>
 
   /** Update the caller's own member onboarding fields for a trip. */

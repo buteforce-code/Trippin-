@@ -53,7 +53,7 @@ export function AddExpenseSheet() {
   )
 
   return (
-    <SheetShell onClose={closeAddSheet} ariaLabel="Add expense" footer={footer}>
+    <SheetShell onClose={closeAddSheet} isBusy={addExpense.isPending} ariaLabel="Add expense" footer={footer}>
       <div style={SHEET_TITLE}>Add expense</div>
       <div style={SHEET_SUBTITLE}>Paid for from the trip pool</div>
 

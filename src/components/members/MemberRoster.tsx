@@ -39,7 +39,7 @@ export function MemberRoster({ tripId }: MemberRosterProps) {
           <MemberRosterRow
             key={m.id}
             member={m}
-            paid={snapshot?.members.find((s) => s.id === m.id)?.paid ?? 0}
+            paid={snapshot ? (snapshot.members.find((s) => s.id === m.id)?.paid ?? 0) : null}
             isSelf={myUserId != null && m.userId === myUserId}
             canManage={isRouteHead}
             isLastRouteHead={routeHeadCount <= 1}

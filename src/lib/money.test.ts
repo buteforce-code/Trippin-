@@ -30,6 +30,7 @@ const expense = (cat: CategoryKey, amount: number): Expense => ({
   date: 'Jun 1',
   amount,
   spentOn: null,
+  createdById: null,
   createdAt: '2026-06-18T09:00:00Z',
 })
 const dayExpense = (amount: number, spentOn: string | null): Expense => ({
@@ -40,6 +41,7 @@ const dayExpense = (amount: number, spentOn: string | null): Expense => ({
   date: '',
   amount,
   spentOn,
+  createdById: null,
   createdAt: '2026-06-18T12:00:00Z',
 })
 

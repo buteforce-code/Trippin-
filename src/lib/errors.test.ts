@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorMessage } from './errors'
+import { errorMessage, isUnreachable } from './errors'
 
 describe('errorMessage', () => {
   it('reads the plain objects Supabase rejects with', () => {
@@ -10,6 +10,18 @@ describe('errorMessage', () => {
     for (const message of ['TypeError: Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) {
       expect(errorMessage({ message, code: '' })).toMatch(/can’t reach the server/i)
     }
+  })
+
+  it('counts a timeout or a gateway page as no answer', () => {
+    for (const message of ['AbortError: signal is aborted without reason', '<html><title>502 Bad Gateway</title></html>', 'upstream connect error or disconnect/reset before headers']) {
+      expect(isUnreachable({ message })).toBe(true)
+      expect(errorMessage({ message })).toMatch(/can’t reach the server/i)
+    }
+  })
+
+  it('does not mistake a refusal for a lost connection', () => {
+    expect(isUnreachable({ code: '42501', message: 'new row violates row-level security policy' })).toBe(false)
+    expect(isUnreachable(null)).toBe(false)
   })
 
   it('explains a blocked write', () => {

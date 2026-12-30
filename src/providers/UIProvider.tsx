@@ -1,6 +1,9 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import type { Expense, PoolWrite } from '../data/types'
 
+/** A finished pool write that can still be undone, and the trip it belongs to. */
+type UndoOffer = PoolWrite & { tripId: string }
+
 interface UIContextValue {
   addSheetOpen: boolean
   logSheetOpen: boolean
@@ -11,7 +14,7 @@ interface UIContextValue {
   /** The expense being edited, or null. */
   editTarget: Expense | null
   /** The latest pool write, while its undo is on offer. `key` changes with every write. */
-  undoOffer: (PoolWrite & { key: number }) | null
+  undoOffer: (UndoOffer & { key: number }) | null
   openAddSheet: () => void
   closeAddSheet: () => void
   openLogSheet: () => void
@@ -22,7 +25,7 @@ interface UIContextValue {
   closePaymentsSheet: () => void
   openEditSheet: (expense: Expense) => void
   closeEditSheet: () => void
-  offerUndo: (write: PoolWrite) => void
+  offerUndo: (offer: UndoOffer) => void
   dismissUndo: () => void
 }
 
@@ -48,7 +51,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
       closePaymentsSheet: () => setPaymentsMemberId(null),
       openEditSheet: setEditTarget,
       closeEditSheet: () => setEditTarget(null),
-      offerUndo: (write: PoolWrite) => setUndoOffer((prev) => ({ ...write, key: (prev?.key ?? 0) + 1 })),
+      offerUndo: (offer: UndoOffer) => setUndoOffer((prev) => ({ ...offer, key: (prev?.key ?? 0) + 1 })),
       dismissUndo: () => setUndoOffer(null),
     }),
     [],

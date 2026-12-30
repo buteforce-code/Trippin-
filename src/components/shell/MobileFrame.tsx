@@ -21,8 +21,9 @@ export function MobileFrame() {
   const [frame, setFrame] = useState<HTMLElement | null>(null)
   useTripRealtime()
 
-  // An undo is only on offer while its own trip is on screen.
+  // An undo is only on offer while its own trip is on screen, and is gone for good after that.
   useEffect(() => dismissUndo, [currentTripId, dismissUndo])
+  const undoHere = undoOffer?.tripId === currentTripId ? undoOffer : null
 
   return (
     <div className="app-bg">
@@ -53,7 +54,7 @@ export function MobileFrame() {
 
         {/* At the top, so it never covers the buttons at the foot of a sheet. */}
         <div role="status" className={styles.toastSlot}>
-          {undoOffer && <UndoToast key={undoOffer.key} write={undoOffer} onClose={dismissUndo} />}
+          {undoHere && <UndoToast key={undoHere.key} write={undoHere} onClose={dismissUndo} />}
         </div>
       </div>
     </div>

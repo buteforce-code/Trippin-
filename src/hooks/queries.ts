@@ -4,7 +4,7 @@
  * screens keep calling `useTripSnapshot()` etc. with no arguments and stay
  * backward-compatible — they just resolve against `currentTripId`.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   Announcement,
   CreateInviteInput,
@@ -29,6 +29,7 @@ import type {
   UploadMediaInput,
 } from '../data/types'
 import { tripRepository } from '../data'
+import { isUnreachable } from '../lib/errors'
 import { useTrip } from '../providers/TripProvider'
 import { useUI } from '../providers/UIProvider'
 import { MY_TRIPS_KEY } from '../providers/tripKeys'
@@ -95,51 +96,81 @@ export function useTripSnapshot() {
   })
 }
 
+const POOL_WRITE_KEY = ['pool-write'] as const
+
+/** One tap on a save button, with the trip it was meant for. */
+interface PoolChange<Input> {
+  tripId: string
+  input: Input
+  /** The last try at this got no answer, so it may have gone through. */
+  isRetry: boolean
+}
+
+interface PoolMutation<Input> {
+  mutate: (input: Input, options?: { onSuccess?: () => void; onError?: (error: Error) => void }) => void
+  reset: () => void
+  isPending: boolean
+  error: Error | null
+}
+
 /** A write to the money pool. On success the undo it returns is offered on screen. */
-function usePoolWrite<Input>(write: (tripId: string, input: Input) => Promise<PoolWrite>) {
+function usePoolWrite<Input>(write: (change: PoolChange<Input>) => Promise<PoolWrite>): PoolMutation<Input> {
   const qc = useQueryClient()
   const { currentTripId } = useTrip()
   const { offerUndo } = useUI()
-  const refresh = () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) })
-  return useMutation<PoolWrite, Error, Input>({
-    mutationFn: (input) => write(currentTripId as string, input),
-    onSuccess: ({ detail, undo }) =>
+  const refresh = (tripId: string) => qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
+  const { mutate, reset, isPending, error } = useMutation<PoolWrite, Error, PoolChange<Input>>({
+    mutationKey: POOL_WRITE_KEY,
+    mutationFn: write,
+    onSuccess: ({ detail, undo }, { tripId }) =>
       offerUndo({
+        tripId,
         detail,
         undo: async () => {
           await undo()
-          void refresh()
+          void refresh(tripId)
         },
       }),
     // A refused write often means the list on screen is out of date, so refresh either way.
-    onSettled: () => {
-      void refresh()
+    onSettled: (_write, _error, { tripId }) => {
+      void refresh(tripId)
     },
   })
+  return {
+    mutate: (input, options) => mutate({ tripId: currentTripId as string, input, isRetry: isUnreachable(error) }, options),
+    reset,
+    isPending,
+    error,
+  }
 }
 
-export function useAddExpense() {
-  return usePoolWrite((tripId, input: NewExpenseInput) => tripRepository.addExpense(tripId, input))
+/** Whether any change to the money pool is still on its way. */
+export function useIsPoolBusy(): boolean {
+  return useIsMutating({ mutationKey: POOL_WRITE_KEY }) > 0
 }
 
-export function useUpdateExpense() {
-  return usePoolWrite((tripId, input: UpdateExpenseInput) => tripRepository.updateExpense(tripId, input))
+export function useAddExpense(): PoolMutation<NewExpenseInput> {
+  return usePoolWrite(({ tripId, input }) => tripRepository.addExpense(tripId, input))
 }
 
-export function useDeleteExpense() {
-  return usePoolWrite((tripId, expense: Expense) => tripRepository.deleteExpense(tripId, expense))
+export function useUpdateExpense(): PoolMutation<UpdateExpenseInput> {
+  return usePoolWrite(({ tripId, input, isRetry }) => tripRepository.updateExpense(tripId, input, isRetry))
 }
 
-export function useRecordPayment() {
-  return usePoolWrite((tripId, input: NewPaymentInput) => tripRepository.recordPayment(tripId, input))
+export function useDeleteExpense(): PoolMutation<Expense> {
+  return usePoolWrite(({ tripId, input, isRetry }) => tripRepository.deleteExpense(tripId, input, isRetry))
 }
 
-export function useUpdatePayment() {
-  return usePoolWrite((tripId, input: UpdatePaymentInput) => tripRepository.updatePayment(tripId, input))
+export function useRecordPayment(): PoolMutation<NewPaymentInput> {
+  return usePoolWrite(({ tripId, input }) => tripRepository.recordPayment(tripId, input))
 }
 
-export function useDeletePayment() {
-  return usePoolWrite((tripId, payment: Payment) => tripRepository.deletePayment(tripId, payment))
+export function useUpdatePayment(): PoolMutation<UpdatePaymentInput> {
+  return usePoolWrite(({ tripId, input, isRetry }) => tripRepository.updatePayment(tripId, input, isRetry))
+}
+
+export function useDeletePayment(): PoolMutation<Payment> {
+  return usePoolWrite(({ tripId, input, isRetry }) => tripRepository.deletePayment(tripId, input, isRetry))
 }
 
 export function useUploadMedia() {
@@ -177,7 +208,8 @@ export function useRemoveMember(tripId: string | null) {
   const qc = useQueryClient()
   return useMutation<void, Error, { memberId: string }>({
     mutationFn: ({ memberId }) => tripRepository.removeMember(memberId),
-    onSuccess: () => {
+    // A refusal can mean that they have paid something this phone has not heard of yet.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: tripKeys.members(tripId) })
       void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
     },

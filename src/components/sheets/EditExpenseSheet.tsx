@@ -78,7 +78,7 @@ export function EditExpenseSheet({ expense }: EditExpenseSheetProps) {
   )
 
   return (
-    <SheetShell onClose={closeEditSheet} zIndex={42} ariaLabel={`Edit ${expense.title}`} footer={footer}>
+    <SheetShell onClose={closeEditSheet} isBusy={isBusy} zIndex={42} ariaLabel={`Edit ${expense.title}`} footer={footer}>
       <div style={SHEET_TITLE}>Edit expense</div>
       <div style={SHEET_SUBTITLE}>Changes are recorded in the activity log</div>
 

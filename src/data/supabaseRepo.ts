@@ -258,6 +258,7 @@ export class SupabaseTripRepository implements TripRepository {
         memberId: p.member_id,
         amount: p.amount,
         recordedBy: nameByUserId.get(p.recorded_by ?? '') ?? '',
+        recordedById: p.recorded_by,
         createdAt: p.created_at,
       })),
       expenses: (expensesRes.data ?? []).map((e) => ({
@@ -268,6 +269,7 @@ export class SupabaseTripRepository implements TripRepository {
         date: e.date_label ?? '',
         spentOn: e.spent_on,
         amount: e.amount,
+        createdById: e.created_by,
         createdAt: e.created_at,
       })),
       log: (logRes.data ?? []).map((l) => ({
@@ -357,24 +359,24 @@ export class SupabaseTripRepository implements TripRepository {
     return pool.addExpense(this.client, this.ctx(tripId), input)
   }
 
-  async updateExpense(tripId: string, input: UpdateExpenseInput): Promise<PoolWrite> {
-    return pool.updateExpense(this.client, this.ctx(tripId), input)
+  async updateExpense(tripId: string, input: UpdateExpenseInput, isRetry: boolean): Promise<PoolWrite> {
+    return pool.updateExpense(this.client, this.ctx(tripId), input, isRetry)
   }
 
-  async deleteExpense(tripId: string, expense: Expense): Promise<PoolWrite> {
-    return pool.deleteExpense(this.client, this.ctx(tripId), expense)
+  async deleteExpense(tripId: string, expense: Expense, isRetry: boolean): Promise<PoolWrite> {
+    return pool.deleteExpense(this.client, this.ctx(tripId), expense, isRetry)
   }
 
   async recordPayment(tripId: string, input: NewPaymentInput): Promise<PoolWrite> {
     return pool.recordPayment(this.client, this.ctx(tripId), input)
   }
 
-  async updatePayment(tripId: string, input: UpdatePaymentInput): Promise<PoolWrite> {
-    return pool.updatePayment(this.client, this.ctx(tripId), input)
+  async updatePayment(tripId: string, input: UpdatePaymentInput, isRetry: boolean): Promise<PoolWrite> {
+    return pool.updatePayment(this.client, this.ctx(tripId), input, isRetry)
   }
 
-  async deletePayment(tripId: string, payment: Payment): Promise<PoolWrite> {
-    return pool.deletePayment(this.client, this.ctx(tripId), payment)
+  async deletePayment(tripId: string, payment: Payment, isRetry: boolean): Promise<PoolWrite> {
+    return pool.deletePayment(this.client, this.ctx(tripId), payment, isRetry)
   }
 
   async uploadMedia(tripId: string, { files, stopKey }: UploadMediaInput): Promise<void> {
@@ -495,6 +497,11 @@ export class SupabaseTripRepository implements TripRepository {
   }
 
   async removeMember(memberId: string): Promise<void> {
+    // The database deletes a member's payments along with them, and the list on screen can be out of date.
+    const payments = await this.client.from('contributions').select('id').eq('member_id', memberId).limit(1)
+    if (payments.error) throw payments.error
+    if (payments.data.length > 0) throw new Error('They have payments in the pool. Remove those first.')
+
     const { error } = await this.client.rpc('remove_member', { p_member_id: memberId })
     if (error) throw error
   }

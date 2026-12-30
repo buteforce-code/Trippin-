@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useDeletePayment, useUpdatePayment } from '../../hooks/queries'
+import { isUnreachable } from '../../lib/errors'
 import { fmt, parseAmount } from '../../lib/money'
 import { dateTimeLabel } from '../../lib/time'
 import type { Payment } from '../../data/types'
@@ -24,6 +25,7 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
   const remove = useDeletePayment()
   const [mode, setMode] = useState<Mode>('view')
   const [text, setText] = useState('')
+  /** The payment as it was when the button was tapped. The list can change underneath. */
   const [opened, setOpened] = useState(payment)
 
   const amount = parseAmount(text)
@@ -37,13 +39,13 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
     setOpened(payment)
     setMode(next)
   }
-  const done = { onSuccess: () => setMode('view') }
-
-  const handleSave = () => {
-    // When the reply to a first try gets lost, the list can already show the new amount.
-    // The log and the undo still need the one from before.
-    const isAlreadySaved = payment.amount === amount
-    update.mutate({ payment: isAlreadySaved ? opened : payment, amount }, done)
+  const outcome = {
+    onSuccess: () => setMode('view'),
+    // Refused means that the payment is no longer what it was, so start again from the latest.
+    // Without an answer, the same try can be repeated.
+    onError: (error: Error) => {
+      if (!isUnreachable(error)) setMode('view')
+    },
   }
 
   return (
@@ -77,7 +79,7 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
             </button>
             <button
               type="button"
-              onClick={handleSave}
+              onClick={() => update.mutate({ payment: opened, amount }, outcome)}
               disabled={!amount || isBusy}
               className={`pressable ${focus.ring}`}
               style={{ ...DANGER_BUTTON, background: 'var(--primary-d)', opacity: !amount || isBusy ? 0.6 : 1 }}
@@ -90,14 +92,14 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
 
       {mode === 'remove' && (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 10 }}>Take this {amountStr} back out of the pool?</div>
+          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 10 }}>Take this {fmt(opened.amount)} back out of the pool?</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" onClick={() => show('view')} disabled={isBusy} className={`pressable ${focus.ring}`} style={KEEP_BUTTON}>
               Keep it
             </button>
             <button
               type="button"
-              onClick={() => remove.mutate(payment, done)}
+              onClick={() => remove.mutate(opened, outcome)}
               disabled={isBusy}
               className={`pressable ${focus.ring}`}
               style={{ ...DANGER_BUTTON, opacity: isBusy ? 0.6 : 1 }}

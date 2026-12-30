@@ -21,14 +21,14 @@ function Screen() {
   return (
     <>
       <h1>{currentTripId}</h1>
-      <button onClick={() => offerUndo({ detail: 'Recorded Ravi’s payment', undo: async () => undefined })}>record</button>
+      <button onClick={() => offerUndo({ tripId: 'coorg', detail: 'Recorded Ravi’s payment', undo: async () => undefined })}>record in coorg</button>
       <button onClick={() => setCurrentTripId('goa')}>switch trip</button>
       <Link to="/my-trips">all trips</Link>
     </>
   )
 }
 
-async function recordAPayment(): Promise<void> {
+async function openCoorg(): Promise<void> {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ThemeProvider>
@@ -48,16 +48,31 @@ async function recordAPayment(): Promise<void> {
     </QueryClientProvider>,
   )
   await screen.findByRole('heading', { name: 'coorg' })
-  fireEvent.click(screen.getByText('record'))
+}
+
+async function recordAPayment(): Promise<void> {
+  await openCoorg()
+  fireEvent.click(screen.getByText('record in coorg'))
   expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument()
+}
+
+async function switchToGoa(): Promise<void> {
+  fireEvent.click(screen.getByText('switch trip'))
+  await screen.findByRole('heading', { name: 'goa' })
 }
 
 beforeEach(() => localStorage.clear())
 
 test('an undo is not offered on another trip', async () => {
   await recordAPayment()
-  fireEvent.click(screen.getByText('switch trip'))
-  await screen.findByRole('heading', { name: 'goa' })
+  await switchToGoa()
+  expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+})
+
+test('nor is one that only comes back after the switch', async () => {
+  await openCoorg()
+  await switchToGoa()
+  fireEvent.click(screen.getByText('record in coorg'))
   expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
 })
 

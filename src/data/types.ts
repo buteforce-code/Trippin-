@@ -118,6 +118,8 @@ export interface Payment {
   amount: number
   /** Who wrote it down. Empty when that person has left the trip. */
   recordedBy: string
+  /** Their account, so that a removed payment can be put back exactly as it was. */
+  recordedById: string | null
   createdAt: string
 }
 
@@ -136,6 +138,8 @@ export interface Expense {
   amount: number
   /** The day the money was spent (YYYY-MM-DD). null for legacy rows → fall back to createdAt. */
   spentOn: string | null
+  /** Account of whoever added it, so that a removed expense can be put back exactly as it was. */
+  createdById: string | null
   /** ISO timestamp used to sort newest-first. */
   createdAt: string
 }
@@ -209,7 +213,7 @@ export interface TripSnapshot {
 
 /**
  * New rows carry an id chosen by the sheet that creates them, so pressing save
- * again after a dropped connection rewrites the same row instead of adding a second.
+ * again after a dropped connection finds the same row instead of adding a second.
  */
 export interface NewPaymentInput {
   id: string

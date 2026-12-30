@@ -32,14 +32,16 @@ class FakeSupabase {
     const query = {
       select: () => query,
       retry: () => query,
+      abortSignal: () => query,
       match: (values: Row) => {
         filters = { ...filters, ...values }
         return query
       },
       eq: (k: string, v: unknown) => query.match({ [k]: v }),
-      upsert: (row: Row) => {
+      upsert: (row: Row, { ignoreDuplicates = false } = {}) => {
         run = () => {
           const old = this.tables[table].find((r) => r.id === row.id)
+          if (old && ignoreDuplicates) return []
           const next = { created_at: '2026-06-24T10:00:00Z', ...old, ...row }
           this.tables[table] = [...this.tables[table].filter((r) => r.id !== row.id), next]
           return [next]
@@ -92,17 +94,28 @@ const CTX: pool.WriteContext = {
 }
 const NEW_PAYMENT = { id: 'p1', memberId: 'ravi', amount: 5000, owed: 5000 }
 /** The same payment as the app lists it. */
-const PAYMENT: Payment = { id: 'p1', memberId: 'ravi', amount: 5000, recordedBy: 'Asha', createdAt: '2026-06-24T10:00:00Z' }
+const PAYMENT: Payment = { id: 'p1', memberId: 'ravi', amount: 5000, recordedBy: 'Asha', recordedById: 'user', createdAt: '2026-06-24T10:00:00Z' }
 
 const NEW_DINNER = { id: 'e1', amount: 500, title: 'Dinner', cat: 'food', payer: 'Ravi', spentOn: '2026-06-24' } as const
-const DINNER: Expense = { ...NEW_DINNER, date: shortLabelFromISO('2026-06-24'), createdAt: '2026-06-24T10:00:00Z' }
+const DINNER: Expense = { ...NEW_DINNER, date: shortLabelFromISO('2026-06-24'), createdById: 'user', createdAt: '2026-06-24T10:00:00Z' }
 
-const REFUSED = /changed or removed this since/i
+const CHANGED = /changed in the meantime/i
+const REMOVED = /already been removed/i
+const NOT_ALLOWED = /no longer change this trip/i
+const NO_ACCESS = /no longer have access/i
+const ALREADY_IN = /already in the list/i
+const UNSURE = /may or may not be saved/i
+/** A write and both halves of the look that follows it. */
+const EVERY_REPLY = 3
 
 let db: FakeSupabase
 let client: SupabaseClient<Database>
 const lines = () => db.tables.activity_log.map((l) => l.detail)
 const amounts = (table: 'contributions' | 'expenses') => db.tables[table].map((r) => r.amount)
+/** Someone else edits every row of a table from their own phone. */
+const changeElsewhere = (table: string, patch: Row) => {
+  db.tables[table] = db.tables[table].map((r) => ({ ...r, ...patch }))
+}
 
 beforeEach(() => {
   db = new FakeSupabase()
@@ -145,14 +158,10 @@ describe('a payment recorded by mistake', () => {
 })
 
 describe('when someone else has changed the row in the meantime', () => {
-  const changeElsewhere = (table: string, patch: Row) => {
-    db.tables[table] = db.tables[table].map((r) => ({ ...r, ...patch }))
-  }
-
   it('undoing the recording leaves their correction alone', async () => {
     const write = await pool.recordPayment(client, CTX, NEW_PAYMENT)
     changeElsewhere('contributions', { amount: 3000 })
-    await expect(write.undo()).rejects.toThrow(REFUSED)
+    await expect(write.undo()).rejects.toThrow(CHANGED)
     expect(amounts('contributions')).toEqual([3000])
   })
 
@@ -160,45 +169,94 @@ describe('when someone else has changed the row in the meantime', () => {
     await pool.recordPayment(client, CTX, NEW_PAYMENT)
     const change = await pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 4000 })
     changeElsewhere('contributions', { amount: 2000 })
-    await expect(change.undo()).rejects.toThrow(REFUSED)
+    await expect(change.undo()).rejects.toThrow(CHANGED)
     expect(amounts('contributions')).toEqual([2000])
   })
 
   it('a correction or removal made from an old screen is refused', async () => {
     await pool.recordPayment(client, CTX, NEW_PAYMENT)
     changeElsewhere('contributions', { amount: 3000 })
-    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 4000 })).rejects.toThrow(REFUSED)
-    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REFUSED)
+    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 4000 })).rejects.toThrow(CHANGED)
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(CHANGED)
     expect(amounts('contributions')).toEqual([3000])
     expect(lines()).toHaveLength(1)
+  })
+
+  it('the same correction made twice belongs to whoever was first', async () => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    changeElsewhere('contributions', { amount: 500 })
+    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 500 })).rejects.toThrow(CHANGED)
+    expect(lines()).toHaveLength(1)
+  })
+
+  it('so does the same removal, which only the first person can undo', async () => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    await pool.deletePayment(client, CTX, PAYMENT)
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REMOVED)
+    expect(lines()).toHaveLength(2)
   })
 
   it('an expense keeps their edit too', async () => {
     await pool.addExpense(client, CTX, NEW_DINNER)
     changeElsewhere('expenses', { paid_by: 'Meera' })
-    await expect(pool.updateExpense(client, CTX, { ...NEW_DINNER, expense: DINNER, amount: 650 })).rejects.toThrow(REFUSED)
-    await expect(pool.deleteExpense(client, CTX, DINNER)).rejects.toThrow(REFUSED)
+    await expect(pool.updateExpense(client, CTX, { ...NEW_DINNER, expense: DINNER, amount: 650 })).rejects.toThrow(CHANGED)
+    await expect(pool.deleteExpense(client, CTX, DINNER)).rejects.toThrow(CHANGED)
     expect(db.tables.expenses[0]).toMatchObject({ amount: 500, paid_by: 'Meera' })
   })
 })
 
 describe('when a change goes through but its reply is lost', () => {
-  it('saving the payment again leaves one payment, with the latest amount', async () => {
-    db.lostReplies = 1
-    await expect(pool.recordPayment(client, CTX, NEW_PAYMENT)).rejects.toMatchObject(OFFLINE)
-    await pool.recordPayment(client, CTX, { ...NEW_PAYMENT, amount: 4000 })
-    expect(amounts('contributions')).toEqual([4000])
+  it.each([
+    ['at once', 1],
+    ['on the next try', EVERY_REPLY],
+  ])('a new payment is noticed %s, logged once, and can be undone', async (_when, lostReplies) => {
+    const record = () => pool.recordPayment(client, CTX, NEW_PAYMENT)
+
+    db.lostReplies = lostReplies
+    const write = await record().catch(record)
+
+    expect(amounts('contributions')).toEqual([5000])
+    expect(lines()).toEqual(['Recorded Ravi’s payment · ₹5,000'])
+    await write.undo()
+    expect(db.tables.contributions).toHaveLength(0)
+  })
+
+  it('a new payment says it may be in already, instead of inviting a second one', async () => {
+    db.lostReplies = EVERY_REPLY
+    await expect(pool.recordPayment(client, CTX, NEW_PAYMENT)).rejects.toThrow(UNSURE)
+  })
+
+  it('trying again never overwrites what is there by now', async () => {
+    db.lostReplies = EVERY_REPLY
+    await expect(pool.recordPayment(client, CTX, NEW_PAYMENT)).rejects.toThrow(UNSURE)
+    changeElsewhere('contributions', { amount: 500 })
+
+    await expect(pool.recordPayment(client, CTX, NEW_PAYMENT)).rejects.toThrow(ALREADY_IN)
+
+    expect(amounts('contributions')).toEqual([500])
+  })
+
+  it('nor does undoing a removal for the second time', async () => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    const removal = await pool.deletePayment(client, CTX, PAYMENT)
+    db.lostReplies = EVERY_REPLY
+    await expect(removal.undo()).rejects.toThrow(UNSURE)
+    changeElsewhere('contributions', { amount: 700 })
+
+    await expect(removal.undo()).rejects.toThrow(ALREADY_IN)
+
+    expect(amounts('contributions')).toEqual([700])
   })
 
   it.each([
     ['at once', 1],
-    ['on the next try', 2],
+    ['on the next try', EVERY_REPLY],
   ])('a correction is noticed %s, and logged from the old amount', async (_when, lostReplies) => {
     await pool.recordPayment(client, CTX, NEW_PAYMENT)
-    const correct = () => pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 3500 })
+    const correct = (isRetry: boolean) => pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 3500 }, isRetry)
 
     db.lostReplies = lostReplies
-    const change = await correct().catch(correct)
+    const change = await correct(false).catch(() => correct(true))
 
     expect(change.detail).toBe('Changed Ravi’s payment · ₹5,000 → ₹3,500')
     await change.undo()
@@ -207,14 +265,15 @@ describe('when a change goes through but its reply is lost', () => {
 
   it.each([
     ['at once', 1],
-    ['on the next try', 3],
+    ['on the next try', EVERY_REPLY],
   ])('a removal is noticed %s, logged, and can still be undone', async (_when, lostReplies) => {
     await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    changeElsewhere('contributions', { recorded_by: 'meera' })
     const [original] = db.tables.contributions
-    const remove = () => pool.deletePayment(client, CTX, PAYMENT)
+    const remove = (isRetry: boolean) => pool.deletePayment(client, CTX, { ...PAYMENT, recordedById: 'meera' }, isRetry)
 
     db.lostReplies = lostReplies
-    const removal = await remove().catch(remove)
+    const removal = await remove(false).catch(() => remove(true))
 
     expect(lines()).toContain('Removed Ravi’s payment · ₹5,000')
     await removal.undo()
@@ -239,18 +298,18 @@ describe('writes the database refuses', () => {
 
   it('are reported when row-level security silently changes nothing', async () => {
     db.locked.add('contributions')
-    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REFUSED)
-    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 1 })).rejects.toThrow(REFUSED)
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(NOT_ALLOWED)
+    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 1 })).rejects.toThrow(NOT_ALLOWED)
     expect(lines()).toHaveLength(1)
   })
 
   it('are reported to someone who was taken off the trip and can no longer see it', async () => {
     db.tables = { ...db.tables, trips: [], contributions: [] }
-    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REFUSED)
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(NO_ACCESS)
   })
 
   it('never touch a payment from another trip', async () => {
-    await expect(pool.deletePayment(client, { ...CTX, tripId: 'other' }, PAYMENT)).rejects.toThrow(REFUSED)
+    await expect(pool.deletePayment(client, { ...CTX, tripId: 'other' }, PAYMENT)).rejects.toThrow(NO_ACCESS)
     expect(db.tables.contributions).toHaveLength(1)
   })
 })

@@ -1,4 +1,4 @@
-import { useTripSnapshot } from '../../hooks/queries'
+import { useIsPoolBusy, useTripSnapshot } from '../../hooks/queries'
 import { useTrip } from '../../providers/TripProvider'
 import { useUI } from '../../providers/UIProvider'
 import { fmt } from '../../lib/money'
@@ -14,6 +14,7 @@ export function MemberPaymentsSheet({ memberId }: { memberId: string }) {
   const { data } = useTripSnapshot()
   const { canEditMoney } = useTrip()
   const { closePaymentsSheet, openRecordSheet } = useUI()
+  const isBusy = useIsPoolBusy()
 
   const member = data?.members.find((m) => m.id === memberId)
   if (!data || !member) return null
@@ -29,7 +30,7 @@ export function MemberPaymentsSheet({ memberId }: { memberId: string }) {
   )
 
   return (
-    <SheetShell onClose={closePaymentsSheet} zIndex={41} ariaLabel={`${member.name}’s payments`} footer={footer}>
+    <SheetShell onClose={closePaymentsSheet} isBusy={isBusy} zIndex={41} ariaLabel={`${member.name}’s payments`} footer={footer}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <Avatar initials={member.initials} color={member.color} size={42} />
         <div style={{ minWidth: 0 }}>

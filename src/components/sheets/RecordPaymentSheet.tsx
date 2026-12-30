@@ -23,7 +23,7 @@ export function RecordPaymentSheet({ memberId }: { memberId: string }) {
 }
 
 interface RecordPaymentFormProps {
-  /** Chosen once per opened sheet, so saving again rewrites the same payment. */
+  /** Chosen once per opened sheet, so saving again finds the same payment. */
   id: string
   member: Member
   /** 0 means the fee is covered, so anything more is extra money for the pool. */
@@ -64,7 +64,7 @@ function RecordPaymentForm({ id, member, owed }: RecordPaymentFormProps) {
   )
 
   return (
-    <SheetShell onClose={closeRecordSheet} zIndex={42} ariaLabel={heading} footer={footer}>
+    <SheetShell onClose={closeRecordSheet} isBusy={recordPayment.isPending} zIndex={42} ariaLabel={heading} footer={footer}>
       <div style={SHEET_TITLE}>{heading}</div>
       <div style={SHEET_SUBTITLE}>
         {owed ? `${fmt(owed)} still owed. Record it once the money has arrived.` : 'Their share is already covered, so this tops up the pool.'}

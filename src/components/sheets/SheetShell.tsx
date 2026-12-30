@@ -4,6 +4,8 @@ import { SheetHost } from './sheetHost'
 
 interface SheetShellProps {
   onClose: () => void
+  /** Keeps the sheet open while it saves, because closing it would hide a failure. */
+  isBusy?: boolean
   children: ReactNode
   /** Accessible name for the dialog, announced by screen readers on open. */
   ariaLabel: string
@@ -14,7 +16,7 @@ interface SheetShellProps {
 }
 
 /** Slide-up bottom sheet with a dimmed backdrop and a grab handle. Escape closes it. */
-export function SheetShell({ onClose, children, ariaLabel, footer, zIndex = 40 }: SheetShellProps) {
+export function SheetShell({ onClose, isBusy = false, children, ariaLabel, footer, zIndex = 40 }: SheetShellProps) {
   const host = useContext(SheetHost)
   const panel = useRef<HTMLDivElement>(null)
 
@@ -32,15 +34,15 @@ export function SheetShell({ onClose, children, ariaLabel, footer, zIndex = 40 }
       const topmost = [...document.querySelectorAll('[role="dialog"]')].at(-1)
       if (e.key !== 'Escape' || e.defaultPrevented || topmost !== panel.current) return
       e.preventDefault()
-      onClose()
+      if (!isBusy) onClose()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, isBusy])
 
   const sheet = (
     <div style={{ position: 'absolute', inset: 0, zIndex }}>
-      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(8,50,48,.45)', animation: 'kfade .2s ease' }} aria-hidden="true" />
+      <div onClick={isBusy ? undefined : onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(8,50,48,.45)', animation: 'kfade .2s ease' }} aria-hidden="true" />
       <div
         ref={panel}
         tabIndex={-1}

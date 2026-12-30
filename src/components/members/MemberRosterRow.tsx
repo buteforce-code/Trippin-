@@ -11,8 +11,8 @@ import { ROLE_ORDER } from './roleBadgeStyles'
 
 interface MemberRosterRowProps {
   member: MemberDetail
-  /** What they have paid into the pool. Someone with payments cannot be removed. */
-  paid: number
+  /** What they have paid into the pool, or null while that is unknown. Only someone who has paid nothing can be removed. */
+  paid: number | null
   /** Marks the signed-in user's own row (no self role controls). */
   isSelf: boolean
   /** Whether the viewer may change roles and remove people (Route Head only). */
@@ -149,7 +149,7 @@ export function MemberRosterRow({ member, paid, isSelf, canManage, isLastRouteHe
 interface RemoveConfirmProps {
   name: string
   memberId: string
-  paid: number
+  paid: number | null
   isBusy: boolean
   onRemove: () => void
   onCancel: () => void
@@ -158,17 +158,26 @@ interface RemoveConfirmProps {
 /** Taking someone off the trip would take their payments along, so those have to be dealt with first. */
 function RemoveConfirm({ name, memberId, paid, isBusy, onRemove, onCancel }: RemoveConfirmProps) {
   const { openPaymentsSheet } = useUI()
+  const hasPaid = paid !== null && paid > 0
+  const question =
+    paid === null
+      ? `${name} can’t be removed until their payments have loaded.`
+      : hasPaid
+        ? `${name} has ${fmt(paid)} in the pool. Remove their payments first.`
+        : `Remove ${name} from this trip?`
+
   return (
     <div style={{ marginTop: 6 }}>
       <div role="status" style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.4, marginBottom: 8 }}>
-        {paid > 0 ? `${name} has ${fmt(paid)} in the pool. Remove their payments first.` : `Remove ${name} from this trip?`}
+        {question}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {paid > 0 ? (
+        {hasPaid && (
           <button type="button" onClick={() => openPaymentsSheet(memberId)} className={`pressable ${focus.ring}`} style={{ ...PILL, background: 'var(--primary-d)' }}>
             See payments
           </button>
-        ) : (
+        )}
+        {paid === 0 && (
           <button type="button" disabled={isBusy} onClick={onRemove} className={`pressable ${focus.ring}`} style={{ ...PILL, background: '#c9402a', opacity: isBusy ? 0.55 : 1 }}>
             {isBusy ? 'Removing…' : 'Yes, remove'}
           </button>

@@ -7,7 +7,7 @@ import { UIProvider } from '../../providers/UIProvider'
 import { MemberRoster } from './MemberRoster'
 
 const { crew } = vi.hoisted(() => ({
-  crew: { raviPaid: 0, refuse: null as unknown, removed: [] as string[] },
+  crew: { raviPaid: 0, isPaymentsDown: false, refuse: null as unknown, removed: [] as string[] },
 }))
 
 vi.mock('../../providers/AuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'user-asha' } } }) }))
@@ -25,7 +25,10 @@ vi.mock('../../data', () => {
       listMyTrips: async () => [{ id: 'trip', name: 'Demo', myRole: 'route_head', myOnboardingComplete: true }],
       listMembers: async () =>
         [person('asha', 'Asha', 'route_head'), person('ravi', 'Ravi', 'member')].filter((p) => !crew.removed.includes(p.id ?? '')),
-      getSnapshot: async () => ({ members: [{ id: 'asha', paid: 5000 }, { id: 'ravi', paid: crew.raviPaid }] }),
+      getSnapshot: async () => {
+        if (crew.isPaymentsDown) throw new Error('Failed to fetch')
+        return { members: [{ id: 'asha', paid: 5000 }, { id: 'ravi', paid: crew.raviPaid }] }
+      },
       removeMember: async (id: string) => {
         if (crew.refuse) throw crew.refuse
         crew.removed = [...crew.removed, id]
@@ -49,6 +52,7 @@ async function askToRemoveRavi(): Promise<void> {
 
 beforeEach(() => {
   crew.raviPaid = 0
+  crew.isPaymentsDown = false
   crew.refuse = null
   crew.removed = []
 })
@@ -62,15 +66,23 @@ test('someone with money in the pool cannot be removed, so their payments are no
   expect(screen.queryByRole('button', { name: 'Yes, remove' })).not.toBeInTheDocument()
 })
 
+test('nobody can be removed while it is unknown what they have paid', async () => {
+  crew.isPaymentsDown = true
+  await askToRemoveRavi()
+
+  expect(await screen.findByText(/until their payments have loaded/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Yes, remove' })).not.toBeInTheDocument()
+})
+
 test('someone who has paid nothing can be removed', async () => {
   await askToRemoveRavi()
-  fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Yes, remove' }))
   await waitFor(() => expect(screen.queryByText('Ravi')).not.toBeInTheDocument())
 })
 
 test('a refused removal says why', async () => {
   crew.refuse = { message: 'Only the Route Head can remove members', code: 'P0001' }
   await askToRemoveRavi()
-  fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Yes, remove' }))
   expect(await screen.findByText('Only the Route Head can remove members')).toBeInTheDocument()
 })
