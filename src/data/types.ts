@@ -161,16 +161,34 @@ export interface LogEntry {
   time: string
 }
 
-export interface Stop {
-  name: string
-  dates: string
-  note: string
-  state: StopState
+/** Short texts, ready to show: "🌧️", "22°", "Rain". */
+export interface Weather {
   icon: string
   temp: string
   cond: string
+}
+
+export interface Stop extends Weather {
+  /** Chosen by the form for a new stop, so that saving again after a lost answer cannot add it twice. */
+  id: string
+  name: string
+  dates: string
+  nights: number | null
+  note: string
+  state: StopState
   lat: number | null
   lng: number | null
+}
+
+export interface Position {
+  lat: number
+  lng: number
+}
+
+/** Where someone on the trip was when their phone last said so. */
+export interface LivePosition extends Position {
+  userId: string
+  updatedAt: string
 }
 
 export interface MediaItem {

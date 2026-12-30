@@ -1,257 +1,150 @@
-/**
- * Add / edit a single itinerary stop. Reuses the brand bottom-sheet
- * (`SheetShell`) and feeds a `StopDraft` back to `useItinerary`.
- *
- * The snapshot `Stop` carries the UI-level state (`'up'`); this editor works in
- * DB-level state (`'upcoming'`) so its draft can be written straight through.
- */
 import { useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { Stop, StopState } from '../../data/types'
+import { useSaveStop, useTripSnapshot } from '../../hooks/queries'
+import { formOf, readStop, type StopForm } from '../../lib/stopForm'
 import { SheetShell } from '../sheets/SheetShell'
+import { FIELD_LABEL, PRIMARY_BUTTON, SHEET_SUBTITLE, SHEET_TITLE, TEXT_INPUT } from '../sheets/sheetStyles'
+import { ErrorNote } from '../ui/ErrorNote'
 import { MUTED_TEXT } from '../ui/a11y'
 import focus from '../ui/focus.module.css'
-import type { Stop } from '../../data/types'
-import type { StopDbState, StopDraft } from '../../hooks/useItinerary'
 
-const LABEL_STYLE: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 800,
-  color: MUTED_TEXT,
-  marginBottom: 9,
-  textTransform: 'uppercase',
-  letterSpacing: '.4px',
-}
-
-const INPUT_STYLE: CSSProperties = {
-  width: '100%',
-  border: '1.5px solid #e3efec',
-  background: 'var(--bg)',
-  borderRadius: 14,
-  padding: '13px 15px',
-  fontSize: 14,
-  fontWeight: 600,
-  color: 'var(--ink)',
-  boxSizing: 'border-box',
-}
-
-const STATE_OPTIONS: { value: StopDbState; label: string }[] = [
-  { value: 'upcoming', label: 'Upcoming' },
+const STATES: { value: StopState; label: string }[] = [
+  { value: 'up', label: 'Upcoming' },
   { value: 'current', label: 'Now' },
   { value: 'done', label: 'Visited' },
 ]
 
+const HINT = { fontSize: 11.5, fontWeight: 600, color: MUTED_TEXT, lineHeight: 1.4, marginTop: -10, marginBottom: 18 } as const
+
 interface StopEditorSheetProps {
-  /** Existing stop (edit mode) or null (add mode). */
-  stop: Stop | null
-  saving: boolean
+  tripId: string
+  stop: Stop
+  isNew: boolean
   onClose: () => void
-  onSubmit: (draft: StopDraft) => void
 }
 
-/** UI-level state (`'up'`) → DB-level state (`'upcoming'`). */
-function toDbState(state: Stop['state']): StopDbState {
-  return state === 'up' ? 'upcoming' : state
-}
+/** Adds a stop, or changes one. */
+export function StopEditorSheet({ tripId, stop, isNew, onClose }: StopEditorSheetProps) {
+  const save = useSaveStop()
+  const [form, setForm] = useState(() => formOf(stop))
+  const [mistake, setMistake] = useState<string | null>(null)
+  const title = isNew ? 'Add destination' : 'Edit destination'
 
-function parseNumberOrNull(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const n = Number(trimmed)
-  return Number.isFinite(n) ? n : null
-}
-
-export function StopEditorSheet({ stop, saving, onClose, onSubmit }: StopEditorSheetProps) {
-  const isEdit = stop !== null
-  const [name, setName] = useState(stop?.name ?? '')
-  const [dateLabel, setDateLabel] = useState(stop?.dates ?? '')
-  const [nights, setNights] = useState('')
-  const [note, setNote] = useState(stop?.note ?? '')
-  const [state, setState] = useState<StopDbState>(stop ? toDbState(stop.state) : 'upcoming')
-  const [icon, setIcon] = useState(stop?.icon ?? '')
-  const [temp, setTemp] = useState(stop?.temp ?? '')
-  const [cond, setCond] = useState(stop?.cond ?? '')
-  const [lat, setLat] = useState(stop?.lat != null ? String(stop.lat) : '')
-  const [lng, setLng] = useState(stop?.lng != null ? String(stop.lng) : '')
-  const [error, setError] = useState('')
-
-  const handleSubmit = () => {
-    const trimmedName = name.trim()
-    if (!trimmedName) {
-      setError('Give the destination a name.')
-      return
-    }
-    onSubmit({
-      name: trimmedName,
-      dateLabel: dateLabel.trim(),
-      nights: parseNumberOrNull(nights),
-      note: note.trim(),
-      state,
-      lat: parseNumberOrNull(lat),
-      lng: parseNumberOrNull(lng),
-      weatherIcon: icon.trim() || null,
-      temp: temp.trim() || null,
-      condition: cond.trim() || null,
-    })
+  const change = (patch: Partial<StopForm>) => {
+    setForm({ ...form, ...patch })
+    setMistake(null)
+  }
+  const handleSave = () => {
+    const typed = readStop(stop.id, form)
+    if (typeof typed === 'string') return setMistake(typed)
+    save.mutate({ tripId, stop: typed, isNew }, { onSuccess: onClose })
   }
 
   return (
-    <SheetShell onClose={onClose} ariaLabel={isEdit ? 'Edit destination' : 'Add destination'}>
-      <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", marginBottom: 4 }}>
-        {isEdit ? 'Edit destination' : 'Add destination'}
-      </div>
-      <div style={{ fontSize: 12.5, color: MUTED_TEXT, fontWeight: 600, marginBottom: 16 }}>
-        Stops show up on the route map, weather strip and itinerary
-      </div>
+    <SheetShell
+      onClose={onClose}
+      isBusy={save.isPending}
+      ariaLabel={title}
+      footer={
+        <>
+          <ErrorNote error={mistake ?? save.error} />
+          <button type="button" onClick={handleSave} disabled={save.isPending} className={`pressable ${focus.ringOnDark}`} style={{ ...PRIMARY_BUTTON, opacity: save.isPending ? 0.7 : 1 }}>
+            {save.isPending ? 'Saving…' : isNew ? 'Add destination' : 'Save changes'}
+          </button>
+        </>
+      }
+    >
+      <div style={SHEET_TITLE}>{title}</div>
+      <div style={SHEET_SUBTITLE}>Everyone on the trip sees it on the route</div>
 
-      <div style={LABEL_STYLE}>Destination name</div>
-      <input
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="e.g. Munnar"
-        aria-label="Destination name"
-        className={focus.ring}
-        style={{ ...INPUT_STYLE, marginBottom: 18 }}
-      />
+      <TextField label="Destination name" value={form.name} onChange={(name) => change({ name })} placeholder="e.g. Munnar" />
+      <TextField label="When" value={form.dates} onChange={(dates) => change({ dates })} placeholder="e.g. Jun 18 to 20" />
+      <TextField label="Nights" value={form.nights} onChange={(nights) => change({ nights })} placeholder="e.g. 2" inputMode="numeric" />
+      <StateField stopId={stop.id} value={form.state} onChange={(state) => change({ state })} />
 
-      <div style={LABEL_STYLE}>When</div>
-      <input
-        value={dateLabel}
-        onChange={(e) => setDateLabel(e.target.value)}
-        placeholder="e.g. Jun 18 · 1 night"
-        aria-label="Date label"
-        className={focus.ring}
-        style={{ ...INPUT_STYLE, marginBottom: 18 }}
-      />
-
-      <div style={LABEL_STYLE}>Nights</div>
-      <input
-        value={nights}
-        onChange={(e) => setNights(e.target.value)}
-        inputMode="numeric"
-        placeholder="e.g. 2"
-        aria-label="Number of nights"
-        className={focus.ring}
-        style={{ ...INPUT_STYLE, marginBottom: 18 }}
-      />
-
-      <div style={LABEL_STYLE}>Status</div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 18 }}>
-        {STATE_OPTIONS.map((opt) => {
-          const active = state === opt.value
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setState(opt.value)}
-              aria-pressed={active}
-              className={`pressable ${focus.ring}`}
-              style={{
-                border: 'none',
-                cursor: 'pointer',
-                fontWeight: 700,
-                fontSize: 13,
-                padding: '9px 16px',
-                borderRadius: 16,
-                transition: 'all .18s',
-                background: active ? 'var(--primary)' : 'var(--tint)',
-                color: active ? '#fff' : 'var(--ink)',
-              }}
-            >
-              {opt.label}
-            </button>
-          )
-        })}
-      </div>
-
-      <div style={LABEL_STYLE}>Note</div>
+      <div style={FIELD_LABEL}>Note</div>
       <textarea
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
+        value={form.note}
+        onChange={(e) => change({ note: e.target.value })}
         placeholder="What's the plan here?"
         aria-label="Note"
         rows={2}
         className={focus.ring}
-        style={{ ...INPUT_STYLE, marginBottom: 18, resize: 'vertical', fontFamily: "'Plus Jakarta Sans',sans-serif" }}
+        style={{ ...TEXT_INPUT, marginBottom: 18, resize: 'vertical', fontFamily: "'Plus Jakarta Sans',sans-serif" }}
       />
 
-      <div style={LABEL_STYLE}>Weather (optional)</div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
-        <input
-          value={icon}
-          onChange={(e) => setIcon(e.target.value)}
-          placeholder="☀️"
-          aria-label="Weather icon"
-          className={focus.ring}
-          style={{ ...INPUT_STYLE, width: 70, textAlign: 'center' }}
-        />
-        <input
-          value={temp}
-          onChange={(e) => setTemp(e.target.value)}
-          placeholder="29°"
-          aria-label="Temperature"
-          className={focus.ring}
-          style={{ ...INPUT_STYLE, flex: 1 }}
-        />
-        <input
-          value={cond}
-          onChange={(e) => setCond(e.target.value)}
-          placeholder="Sunny"
-          aria-label="Condition"
-          className={focus.ring}
-          style={{ ...INPUT_STYLE, flex: 1 }}
-        />
-      </div>
+      <TextField label="Map position" value={form.position} onChange={(position) => change({ position })} placeholder="e.g. 8.7379, 76.7163" />
+      <div style={HINT}>Puts the stop on the map and brings its weather. In Google Maps, press and hold the place, then copy the two numbers.</div>
 
-      <div style={LABEL_STYLE}>Map coordinates (optional)</div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: error ? 12 : 20 }}>
-        <input
-          value={lat}
-          onChange={(e) => setLat(e.target.value)}
-          inputMode="decimal"
-          placeholder="Latitude"
-          aria-label="Latitude"
-          className={focus.ring}
-          style={{ ...INPUT_STYLE, flex: 1 }}
-        />
-        <input
-          value={lng}
-          onChange={(e) => setLng(e.target.value)}
-          inputMode="decimal"
-          placeholder="Longitude"
-          aria-label="Longitude"
-          className={focus.ring}
-          style={{ ...INPUT_STYLE, flex: 1 }}
-        />
-      </div>
-
-      {error && (
-        <div role="alert" style={{ fontSize: 12.5, fontWeight: 700, color: '#c0392b', marginBottom: 16 }}>
-          {error}
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={handleSubmit}
-        disabled={saving}
-        className={`pressable ${focus.ringOnDark}`}
-        style={{
-          width: '100%',
-          border: 'none',
-          cursor: 'pointer',
-          fontFamily: "'Baloo 2',sans-serif",
-          fontWeight: 800,
-          fontSize: 16,
-          padding: 16,
-          borderRadius: 18,
-          color: '#fff',
-          background: 'linear-gradient(135deg,var(--primary),var(--primary-d))',
-          boxShadow: '0 12px 24px var(--shadow)',
-          opacity: saving ? 0.7 : 1,
-        }}
-      >
-        {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Add destination'}
-      </button>
+      <WeatherFields form={form} onChange={change} />
     </SheetShell>
+  )
+}
+
+interface TextFieldProps {
+  label: string
+  value: string
+  onChange: (text: string) => void
+  placeholder: string
+  inputMode?: 'numeric'
+}
+
+function TextField({ label, value, onChange, placeholder, inputMode }: TextFieldProps) {
+  return (
+    <>
+      <div style={FIELD_LABEL}>{label}</div>
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        inputMode={inputMode}
+        aria-label={label}
+        className={focus.ring}
+        style={{ ...TEXT_INPUT, marginBottom: 18 }}
+      />
+    </>
+  )
+}
+
+function StateField({ stopId, value, onChange }: { stopId: string; value: StopState; onChange: (state: StopState) => void }) {
+  const { data } = useTripSnapshot()
+  const others = data?.stops.filter((s) => s.state === 'current' && s.id !== stopId) ?? []
+
+  return (
+    <>
+      <div style={FIELD_LABEL} id="stop-state">Status</div>
+      <div role="group" aria-labelledby="stop-state" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 18 }}>
+        {STATES.map((option) => {
+          const active = value === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => onChange(option.value)}
+              aria-pressed={active}
+              className={`pressable ${focus.ring}`}
+              style={{ border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13, padding: '9px 16px', borderRadius: 16, transition: 'all .18s', background: active ? 'var(--primary)' : 'var(--tint)', color: active ? '#fff' : 'var(--ink)' }}
+            >
+              {option.label}
+            </button>
+          )
+        })}
+      </div>
+      {value === 'current' && others.length > 0 && <div style={HINT}>Takes over “Now” from {others.map((s) => s.name).join(' and ')}.</div>}
+    </>
+  )
+}
+
+function WeatherFields({ form, onChange }: { form: StopForm; onChange: (patch: Partial<StopForm>) => void }) {
+  return (
+    <>
+      <div style={FIELD_LABEL}>Weather by hand</div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+        <input value={form.icon} onChange={(e) => onChange({ icon: e.target.value })} placeholder="☀️" aria-label="Weather icon" className={focus.ring} style={{ ...TEXT_INPUT, width: 70, textAlign: 'center' }} />
+        <input value={form.temp} onChange={(e) => onChange({ temp: e.target.value })} placeholder="29°" aria-label="Temperature" className={focus.ring} style={{ ...TEXT_INPUT, flex: 1 }} />
+        <input value={form.cond} onChange={(e) => onChange({ cond: e.target.value })} placeholder="Sunny" aria-label="Condition" className={focus.ring} style={{ ...TEXT_INPUT, flex: 1 }} />
+      </div>
+      <div style={HINT}>Shown only when there is no live weather for this stop.</div>
+    </>
   )
 }

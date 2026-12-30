@@ -2,86 +2,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Database } from '../lib/database.types'
 import { shortLabelFromISO } from '../lib/time'
+import { FakeSupabase, type Row } from '../test/fakeSupabase'
 import * as pool from './poolWrites'
 import type { Expense, Payment } from './types'
-
-type Row = Record<string, unknown>
-
-const OFFLINE = { message: 'TypeError: Failed to fetch', code: '' }
-
-/** The few PostgREST calls the pool writes use, over in-memory tables. */
-class FakeSupabase {
-  tables: Record<string, Row[]> = { trips: [{ id: 'trip' }], contributions: [], expenses: [], activity_log: [] }
-  /** Tables whose existing rows the caller may see but not change, as row-level security reports it. */
-  locked = new Set<string>()
-  failing = new Set<string>()
-  /** This many of the next requests do their work, but their answers never arrive. */
-  lostReplies = 0
-
-  from(table: string) {
-    let filters: Row = {}
-    const matches = (row: Row) => Object.entries(filters).every(([k, v]) => row[k] === v)
-    let run = (): Row[] => this.tables[table].filter(matches)
-    const result = () => {
-      if (this.failing.has(table)) return { data: null, error: OFFLINE }
-      const data = run()
-      if (this.lostReplies === 0) return { data, error: null }
-      this.lostReplies -= 1
-      return { data: null, error: OFFLINE }
-    }
-    const query = {
-      select: () => query,
-      retry: () => query,
-      abortSignal: () => query,
-      match: (values: Row) => {
-        filters = { ...filters, ...values }
-        return query
-      },
-      eq: (k: string, v: unknown) => query.match({ [k]: v }),
-      upsert: (row: Row, { ignoreDuplicates = false } = {}) => {
-        run = () => {
-          const old = this.tables[table].find((r) => r.id === row.id)
-          if (old && ignoreDuplicates) return []
-          const next = { created_at: '2026-06-24T10:00:00Z', ...old, ...row }
-          this.tables[table] = [...this.tables[table].filter((r) => r.id !== row.id), next]
-          return [next]
-        }
-        return query
-      },
-      insert: (row: Row) => {
-        run = () => {
-          this.tables[table] = [...this.tables[table], row]
-          return [row]
-        }
-        return query
-      },
-      update: (patch: Row) => {
-        run = () => {
-          if (this.locked.has(table)) return []
-          const hit = this.tables[table].filter(matches)
-          this.tables[table] = this.tables[table].map((r) => (hit.includes(r) ? { ...r, ...patch } : r))
-          return hit
-        }
-        return query
-      },
-      delete: () => {
-        run = () => {
-          if (this.locked.has(table)) return []
-          const gone = this.tables[table].filter(matches)
-          this.tables[table] = this.tables[table].filter((r) => !gone.includes(r))
-          return gone
-        }
-        return query
-      },
-      maybeSingle: async () => {
-        const { data, error } = result()
-        return { data: data?.[0] ?? null, error }
-      },
-      then: (resolve: (v: unknown) => unknown) => Promise.resolve(result()).then(resolve),
-    }
-    return query
-  }
-}
 
 const CTX: pool.WriteContext = {
   tripId: 'trip',
@@ -118,7 +41,7 @@ const changeElsewhere = (table: string, patch: Row) => {
 }
 
 beforeEach(() => {
-  db = new FakeSupabase()
+  db = new FakeSupabase({ trips: [{ id: 'trip' }], contributions: [], expenses: [], activity_log: [] })
   client = db as unknown as SupabaseClient<Database>
 })
 

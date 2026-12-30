@@ -1,6 +1,7 @@
 /**
  * Supabase-backed TripRepository. Reads per-trip snapshots from the database;
- * writes to the money pool live in poolWrites.ts, photos and videos in mediaFiles.ts.
+ * writes to the money pool live in poolWrites.ts, photos and videos in mediaFiles.ts,
+ * stops and live positions in route.ts.
  *
  * The app is multi-trip: every read/write is scoped by an explicit `tripId`
  * supplied by TripProvider. A small per-trip write cache (names, for the log) is
@@ -17,6 +18,7 @@ import type {
   Expense,
   InviteInfo,
   JoinTripInput,
+  LivePosition,
   MediaItem,
   MediaViewSource,
   Member,
@@ -28,27 +30,26 @@ import type {
   OnboardingInput,
   Payment,
   PoolWrite,
+  Position,
   PostAnnouncementInput,
-  StopState,
+  Stop,
   TripInvite,
   TripListItem,
   TripSnapshot,
   UpdateExpenseInput,
   UpdatePaymentInput,
+  Weather,
 } from './types'
 import type { TripRepository } from './repository'
 import * as media from './mediaFiles'
 import * as pool from './poolWrites'
+import * as route from './route'
 import { changeRow, removeRow } from './rows'
 import { formatRelativeTime } from '../lib/time'
 
 type DB = Database
 type MemberRow = DB['public']['Tables']['members']['Row']
 type PaymentRow = DB['public']['Tables']['contributions']['Row']
-
-function mapStopState(state: DB['public']['Enums']['stop_state']): StopState {
-  return state === 'upcoming' ? 'up' : state
-}
 
 function mapMember(m: MemberRow, payments: readonly PaymentRow[], userId: string | null): Member {
   const own = payments.filter((p) => p.member_id === m.id)
@@ -116,11 +117,16 @@ export class SupabaseTripRepository implements TripRepository {
     return ctx
   }
 
+  private async signedInUserId(): Promise<string> {
+    const userId = await this.currentUserId()
+    if (!userId) throw new Error('You are signed out. Sign in again first.')
+    return userId
+  }
+
   /** Who is writing, and the name the others know them by. Asks for it while the trip itself has not loaded. */
   private async author(tripId: string): Promise<{ userId: string; name: string }> {
     const ctx = this.ctxByTrip.get(tripId)
-    const userId = ctx?.userId ?? (await this.currentUserId())
-    if (!userId) throw new Error('You are signed out. Sign in again first.')
+    const userId = ctx?.userId ?? (await this.signedInUserId())
     if (ctx) return { userId, name: ctx.actorName }
     const { data, error } = await this.client.from('members').select('name').eq('trip_id', tripId).eq('user_id', userId).maybeSingle()
     if (error) throw error
@@ -279,17 +285,7 @@ export class SupabaseTripRepository implements TripRepository {
         detail: l.detail,
         time: formatRelativeTime(l.created_at),
       })),
-      stops: (stopsRes.data ?? []).map((s) => ({
-        name: s.name,
-        dates: s.date_label ?? '',
-        note: s.note ?? '',
-        state: mapStopState(s.state),
-        icon: s.weather_icon ?? '',
-        temp: s.temp ?? '',
-        cond: s.condition ?? '',
-        lat: s.lat,
-        lng: s.lng,
-      })),
+      stops: (stopsRes.data ?? []).map(route.mapStop),
       media: (mediaRes.data ?? []).map((m) => ({
         id: m.id,
         place: m.place,
@@ -382,6 +378,34 @@ export class SupabaseTripRepository implements TripRepository {
     return media.deleteMedia(this.client, item)
   }
 
+  async addStop(tripId: string, stop: Stop): Promise<void> {
+    return route.addStop(this.client, tripId, stop)
+  }
+
+  async updateStop(tripId: string, stop: Stop): Promise<void> {
+    return route.updateStop(this.client, tripId, stop)
+  }
+
+  async removeStop(id: string): Promise<(() => Promise<void>) | null> {
+    return route.removeStop(this.client, id)
+  }
+
+  async liveWeather(): Promise<Map<string, Weather>> {
+    return route.liveWeather(this.client)
+  }
+
+  async listPositions(tripId: string, since: Date): Promise<LivePosition[]> {
+    return route.listPositions(this.client, tripId, since)
+  }
+
+  async sharePosition(tripId: string, position: Position): Promise<void> {
+    return route.sharePosition(this.client, tripId, await this.signedInUserId(), position)
+  }
+
+  async clearPosition(tripId: string): Promise<void> {
+    return route.clearPosition(this.client, tripId, await this.signedInUserId())
+  }
+
   async postAnnouncement(tripId: string, { id, body, pinned }: PostAnnouncementInput): Promise<void> {
     const author = await this.author(tripId)
     const row = { id, trip_id: tripId, author_user_id: author.userId, author_name: author.name, body, pinned }
@@ -395,7 +419,7 @@ export class SupabaseTripRepository implements TripRepository {
   }
 
   async deleteAnnouncement(id: string): Promise<void> {
-    return removeRow(this.client, 'announcements', id, 'Only the person who posted this, or the Route Head, can delete it.')
+    await removeRow(this.client, 'announcements', id, 'Only the person who posted this, or the Route Head, can delete it.')
   }
 
   async createInvite(tripId: string, { id, role, maxUses, expiresAt }: CreateInviteInput): Promise<TripInvite> {

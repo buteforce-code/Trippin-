@@ -8,6 +8,7 @@ import { UIProvider, useUI } from '../../providers/UIProvider'
 import { MobileFrame } from './MobileFrame'
 
 vi.mock('../../hooks/useTripRealtime', () => ({ useTripRealtime: () => undefined }))
+vi.mock('../../providers/AuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'u1' } } }) }))
 vi.mock('../../data', () => ({
   tripRepository: {
     listMyTrips: async () => ['coorg', 'goa'].map((id) => ({ id, name: id, myRole: 'route_head', myOnboardingComplete: true })),

@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import type { Stop, MemberDetail } from '../../data/types'
-import type { LivePosition } from '../../hooks/useLiveLocation'
+import type { LivePosition, MemberDetail, Stop } from '../../data/types'
+import { timeLabel } from '../../lib/time'
 import { MUTED_TEXT } from '../ui/a11y'
+import { label, personIcon, stopIcon } from './mapMarkers'
 
 interface LiveTripMapProps {
   stops: Stop[]
@@ -32,33 +33,6 @@ function tween(marker: L.Marker, to: L.LatLngTuple, frames: Map<string, number>,
   frames.set(key, requestAnimationFrame(step))
 }
 
-function memberIcon(initials: string, color: string, isYou: boolean): L.DivIcon {
-  return L.divIcon({
-    className: 'live-marker',
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
-    html: `<div style="position:relative;width:40px;height:40px;">
-      <span style="position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px 0 0 -20px;
-        border-radius:50%;background:${color};animation:livePulse 2s ease-out infinite;"></span>
-      <div style="position:absolute;inset:0;border-radius:50%;background:${color};color:#fff;
-        display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;
-        font-family:'Baloo 2',sans-serif;border:3px solid ${isYou ? '#fff' : 'rgba(255,255,255,.9)'};
-        box-shadow:0 3px 12px rgba(0,0,0,.45)${isYou ? ',0 0 0 3px var(--accent)' : ''};">${initials}</div>
-    </div>`,
-  })
-}
-
-function stopIcon(label: string, isCurrent: boolean): L.DivIcon {
-  const bg = isCurrent ? 'var(--accent)' : 'var(--primary-d)'
-  return L.divIcon({
-    className: 'stop-marker',
-    iconSize: [16, 16],
-    iconAnchor: [8, 8],
-    html: `<div title="${label}" style="width:16px;height:16px;border-radius:50%;background:${bg};
-      border:3px solid #fff;box-shadow:0 2px 7px rgba(0,0,0,.35);"></div>`,
-  })
-}
-
 export function LiveTripMap({ stops, members, positions, youUserId }: LiveTripMapProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -71,19 +45,18 @@ export function LiveTripMap({ stops, members, positions, youUserId }: LiveTripMa
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
     const map = L.map(containerRef.current, { zoomControl: true, attributionControl: true })
-    // CARTO Voyager: a crisp, modern free basemap. `detectRetina` requests @2x
-    // tiles on high-DPI phones so it isn't blurry; `{r}` is the retina marker.
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
-      maxZoom: 20,
-      detectRetina: true,
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    // Needs no key. The credit line has to stay in view: https://operations.osmfoundation.org/policies/tiles/
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
     }).addTo(map)
     map.setView(DEFAULT_CENTER, DEFAULT_ZOOM)
     stopLayerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
+    const markers = markersRef.current
     return () => {
       map.remove()
+      markers.clear()
       mapRef.current = null
     }
   }, [])
@@ -98,8 +71,8 @@ export function LiveTripMap({ stops, members, positions, youUserId }: LiveTripMa
       if (s.lat == null || s.lng == null) continue
       const pt: L.LatLngTuple = [s.lat, s.lng]
       coords.push(pt)
-      L.marker(pt, { icon: stopIcon(s.name, s.state === 'current') })
-        .bindTooltip(s.name, { direction: 'top', offset: [0, -8] })
+      L.marker(pt, { icon: stopIcon(s.state === 'current'), title: s.name })
+        .bindTooltip(label(s.name), { direction: 'top', offset: [0, -8] })
         .addTo(layer)
     }
     if (coords.length > 1) {
@@ -120,14 +93,15 @@ export function LiveTripMap({ stops, members, positions, youUserId }: LiveTripMa
       const m = memberByUser.get(p.userId)
       const initials = m?.initials ?? '•'
       const color = m?.color ?? '#12C2C2'
-      const isYou = p.userId === youUserId
+      const icon = personIcon(initials, color, p.userId === youUserId)
+      const seenAt = label(`${m?.name ?? 'Traveller'} · ${timeLabel(p.updatedAt)}`)
       const existing = markersRef.current.get(p.userId)
       if (existing) {
-        existing.setIcon(memberIcon(initials, color, isYou))
+        existing.setIcon(icon).setTooltipContent(seenAt)
         tween(existing, [p.lat, p.lng], framesRef.current, p.userId)
       } else {
-        const marker = L.marker([p.lat, p.lng], { icon: memberIcon(initials, color, isYou) })
-          .bindTooltip(m?.name ?? 'Traveller', { direction: 'top', offset: [0, -14] })
+        const marker = L.marker([p.lat, p.lng], { icon, title: m?.name })
+          .bindTooltip(seenAt, { direction: 'top', offset: [0, -14] })
           .addTo(map)
         markersRef.current.set(p.userId, marker)
       }
@@ -167,9 +141,9 @@ export function LiveTripMap({ stops, members, positions, youUserId }: LiveTripMa
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, pointerEvents: 'none' }}>
           <div style={{ background: 'rgba(255,255,255,.94)', borderRadius: 16, padding: '14px 18px', textAlign: 'center', boxShadow: '0 8px 22px rgba(11,77,74,.18)', maxWidth: 270 }}>
             <div style={{ fontSize: 26 }} aria-hidden="true">🛰️</div>
-            <div style={{ fontSize: 13.5, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", color: 'var(--ink)', marginTop: 2 }}>No one on the map yet</div>
+            <div style={{ fontSize: 13.5, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", color: 'var(--ink)', marginTop: 2 }}>Nothing on the map yet</div>
             <div style={{ fontSize: 11.5, fontWeight: 600, color: MUTED_TEXT, marginTop: 3, lineHeight: 1.35 }}>
-              Flip on “Share my live location” below to watch your crew move in real time.
+              Stops with a map position show up here, and everyone who shares their location.
             </div>
           </div>
         </div>

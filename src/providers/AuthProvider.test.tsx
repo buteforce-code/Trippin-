@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthImplicitGrantRedirectError, AuthRetryableFetchError, type AuthError } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthGate } from '../components/AuthGate'
-import { AuthProvider } from './AuthProvider'
+import { AuthProvider, useAuth } from './AuthProvider'
 
 interface Result {
   data: { session: { user: { id: string } } | null }
@@ -12,7 +12,8 @@ interface Result {
 
 const SESSION = { user: { id: 'u1' } }
 
-const { auth, checkSignInServer } = vi.hoisted(() => ({
+const { auth, calls, checkSignInServer } = vi.hoisted(() => ({
+  calls: [] as string[],
   auth: {
     initialize: vi.fn(),
     getSession: vi.fn(),
@@ -26,7 +27,13 @@ const { auth, checkSignInServer } = vi.hoisted(() => ({
   },
   checkSignInServer: vi.fn(),
 }))
-vi.mock('../lib/supabase', () => ({ supabase: { auth }, checkSignInServer }))
+vi.mock('../lib/supabase', () => ({
+  supabase: {
+    auth,
+    from: (table: string) => ({ delete: () => ({ eq: async (column: string, value: string) => void calls.push(`delete ${table} ${column}=${value}`) }) }),
+  },
+  checkSignInServer,
+}))
 
 function open(client = new QueryClient()) {
   render(
@@ -131,6 +138,22 @@ describe('opening the app', () => {
     act(() => auth.listener('SIGNED_IN', { user: { id: 'u2' } }))
     expect(client.getQueryData(['trips'])).toBeUndefined()
     expect(screen.getByText('The app')).toBeInTheDocument()
+  })
+
+  it('takes someone off the trip map before signing them out', async () => {
+    auth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null })
+    auth.signOut.mockImplementation(async () => {
+      calls.push('sign out')
+      return { error: null }
+    })
+    function SignOut() {
+      const { signOut } = useAuth()
+      return <button onClick={() => void signOut()}>sign out</button>
+    }
+    render(<QueryClientProvider client={new QueryClient()}><AuthProvider><AuthGate><SignOut /></AuthGate></AuthProvider></QueryClientProvider>)
+    const button = await screen.findByText('sign out')
+    await act(async () => fireEvent.click(button))
+    expect(calls).toEqual(['delete live_locations user_id=u1', 'sign out'])
   })
 
   it('tells an invited friend what signing in is for, and keeps their invite', async () => {

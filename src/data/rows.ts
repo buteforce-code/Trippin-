@@ -8,7 +8,7 @@ import type { Database } from '../lib/database.types'
 
 type Client = SupabaseClient<Database>
 type Tables = Database['public']['Tables']
-type RowTable = 'announcements' | 'media' | 'trip_invites'
+type RowTable = 'announcements' | 'media' | 'stops' | 'trip_invites'
 
 async function isThere(client: Client, table: RowTable, id: string): Promise<boolean> {
   const { data, error } = await client.from(table).select('id').eq('id', id).maybeSingle()
@@ -27,9 +27,11 @@ export async function changeRow<T extends RowTable>(client: Client, table: T, id
   if (data.length === 0) throw new Error((await isThere(client, table, id)) ? refusal : 'This has already been removed.')
 }
 
-/** A row that is already gone counts as removed. */
-export async function removeRow(client: Client, table: RowTable, id: string, refusal: string): Promise<void> {
-  const { data, error } = await client.from(table).delete().eq('id', id).select('id')
+/** Resolves to the row as it was. One that is already gone counts as removed, and gives null. */
+export async function removeRow<T extends RowTable>(client: Client, table: T, id: string, refusal: string): Promise<Tables[T]['Row'] | null> {
+  const { data, error } = await client.from(table as RowTable).delete().eq('id', id).select()
   if (error) throw error
-  if (data.length === 0 && (await isThere(client, table, id))) throw new Error(refusal)
+  if (data.length > 0) return data[0] as Tables[T]['Row']
+  if (await isThere(client, table, id)) throw new Error(refusal)
+  return null
 }

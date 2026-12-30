@@ -15,16 +15,17 @@ const BLANK = { body: '', pinned: false }
 export function AnnouncementComposer({ tripId }: AnnouncementComposerProps) {
   const post = usePostAnnouncement(tripId)
   const [draft, setDraft] = useState(BLANK)
-  /** What went out last without a clear answer. The same words again are the same post, and other words are a new one. */
-  const [sent, setSent] = useState<PostAnnouncementInput | null>(null)
+  /** What went out last without a clear answer. The same words to the same trip are the same post, and others are a new one. */
+  const [sent, setSent] = useState<(PostAnnouncementInput & { tripId: string | null }) | null>(null)
   const { pinned } = draft
 
   const body = draft.body.trim()
   const canPost = body.length > 0 && !post.isPending
 
   const handlePost = () => {
-    const input = sent?.body === body && sent.pinned === pinned ? sent : { id: crypto.randomUUID(), body, pinned }
-    setSent(input)
+    const isSame = sent?.tripId === tripId && sent.body === body && sent.pinned === pinned
+    const input = { id: isSame ? sent.id : crypto.randomUUID(), body, pinned }
+    setSent({ ...input, tripId })
     post.mutate(input, {
       onSuccess: () => {
         setDraft(BLANK)

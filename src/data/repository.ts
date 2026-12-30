@@ -14,6 +14,7 @@ import type {
   Expense,
   InviteInfo,
   JoinTripInput,
+  LivePosition,
   MediaItem,
   MediaViewSource,
   MemberDetail,
@@ -24,12 +25,15 @@ import type {
   OnboardingInput,
   Payment,
   PoolWrite,
+  Position,
   PostAnnouncementInput,
+  Stop,
   TripInvite,
   TripListItem,
   TripSnapshot,
   UpdateExpenseInput,
   UpdatePaymentInput,
+  Weather,
 } from './types'
 
 export interface TripRepository {
@@ -75,6 +79,24 @@ export interface TripRepository {
 
   /** Delete a photo or video (whoever uploaded it, or route_head). */
   deleteMedia(item: MediaItem): Promise<void>
+
+  // The route (route_head + assistant). A stop that becomes the current one turns the one before it into a visited one.
+  addStop(tripId: string, stop: Stop): Promise<void>
+  updateStop(tripId: string, stop: Stop): Promise<void>
+  /** Resolves to the way back, or to null when the stop was gone already. */
+  removeStop(id: string): Promise<(() => Promise<void>) | null>
+
+  /** The weather now, by stop id, for every stop that has a place on the map. */
+  liveWeather(): Promise<Map<string, Weather>>
+
+  /** Everyone whose phone has sent its position after `since`. */
+  listPositions(tripId: string, since: Date): Promise<LivePosition[]>
+
+  /** Put the caller on the trip's map, or move them there. */
+  sharePosition(tripId: string, position: Position): Promise<void>
+
+  /** Take the caller off the trip's map. */
+  clearPosition(tripId: string): Promise<void>
 
   /** Post an announcement (route_head + assistant in production). */
   postAnnouncement(tripId: string, input: PostAnnouncementInput): Promise<void>

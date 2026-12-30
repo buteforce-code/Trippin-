@@ -9,12 +9,13 @@ interface NextStopCardProps {
 export function NextStopCard({ current }: NextStopCardProps) {
   const navigate = useNavigate()
   if (!current) return null
+  const weather = [current.icon, current.temp].filter(Boolean).join(' ')
 
   return (
     <div
       role="button"
       tabIndex={0}
-      aria-label={`Currently at ${current.name} Backwaters. Open the trip route.`}
+      aria-label={`Currently at ${current.name}. Open the trip route.`}
       onClick={() => navigate('/trip')}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -46,10 +47,10 @@ export function NextStopCard({ current }: NextStopCardProps) {
       </div>
       <div style={{ position: 'relative', flex: 1 }}>
         <div style={{ fontSize: 11, fontWeight: 700, color: '#9a6a00' }}>
-          CURRENTLY AT · {current.icon} {current.temp}
+          CURRENTLY AT{weather && ` · ${weather}`}
         </div>
         <div style={{ fontSize: 17, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", color: '#5e4200' }}>
-          {current.name} Backwaters
+          {current.name}
         </div>
       </div>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5e4200" strokeWidth="2.6" strokeLinecap="round" style={{ position: 'relative' }}>

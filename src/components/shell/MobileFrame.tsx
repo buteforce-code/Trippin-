@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom'
 import { useTheme } from '../../providers/ThemeProvider'
 import { useUI } from '../../providers/UIProvider'
 import { useTrip } from '../../providers/TripProvider'
+import { useLocationSharing } from '../../hooks/useLocationSharing'
 import { useTripRealtime } from '../../hooks/useTripRealtime'
 import { BottomNav } from './BottomNav'
 import { MissingTripNotice, StaleTripNotice } from './TripLoadNotice'
@@ -21,6 +22,8 @@ export function MobileFrame() {
   const { canEditMoney, currentTripId } = useTrip()
   const [frame, setFrame] = useState<HTMLElement | null>(null)
   useTripRealtime()
+  // Runs here, so that it goes on while other screens of the trip are open.
+  const sharing = useLocationSharing()
 
   // An undo is only on offer while its own trip is on screen, and is gone for good after that.
   useEffect(() => dismissUndo, [currentTripId, dismissUndo])
@@ -40,7 +43,7 @@ export function MobileFrame() {
           <div className={styles.scroll}>
             <StaleTripNotice />
             <Suspense fallback={null}>
-              <Outlet />
+              <Outlet context={sharing} />
             </Suspense>
             <MissingTripNotice />
           </div>

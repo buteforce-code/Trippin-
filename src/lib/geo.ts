@@ -11,24 +11,20 @@
  * Everything is best-effort: any failure returns null and the caller falls back.
  */
 import exifr from 'exifr'
+import type { Position } from '../data/types'
 import { giveUpAfter } from './timeout'
-
-interface Coords {
-  lat: number
-  lng: number
-}
 
 const FRESH_FILE_MS = 60 * 60 * 1000
 const POSITION_KEPT_MS = 10 * 60 * 1000
 const LOOKUP_LIMIT_MS = 8_000
 
 // One look at the device's position serves a whole batch of files.
-let lastLook: { at: number; coords: Promise<Coords | null> } | null = null
+let lastLook: { at: number; coords: Promise<Position | null> } | null = null
 // Cache reverse-geocode lookups by coarse coordinate so repeated uploads near
 // the same spot don't re-hit the network.
 const placeCache = new Map<string, string | null>()
 
-async function exifCoords(file: File): Promise<Coords | null> {
+async function exifCoords(file: File): Promise<Position | null> {
   if (!file.type.startsWith('image/')) return null
   try {
     const gps = await exifr.gps(file)
@@ -41,26 +37,21 @@ async function exifCoords(file: File): Promise<Coords | null> {
   return null
 }
 
-function deviceCoords(): Promise<Coords | null> {
-  if (!lastLook || Date.now() - lastLook.at > POSITION_KEPT_MS) lastLook = { at: Date.now(), coords: askForPosition() }
+/** Where this device is. Rejects with the browser's reason, or when it has no way to tell. */
+export async function devicePosition(options: PositionOptions): Promise<Position> {
+  const { coords } = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, options))
+  return { lat: coords.latitude, lng: coords.longitude }
+}
+
+function deviceCoords(): Promise<Position | null> {
+  if (!lastLook || Date.now() - lastLook.at > POSITION_KEPT_MS) {
+    const coords = devicePosition({ enableHighAccuracy: false, timeout: LOOKUP_LIMIT_MS, maximumAge: POSITION_KEPT_MS }).catch(() => null)
+    lastLook = { at: Date.now(), coords }
+  }
   return lastLook.coords
 }
 
-function askForPosition(): Promise<Coords | null> {
-  return new Promise((resolve) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      resolve(null)
-      return
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => resolve(null),
-      { enableHighAccuracy: false, timeout: LOOKUP_LIMIT_MS, maximumAge: POSITION_KEPT_MS },
-    )
-  })
-}
-
-async function reverseGeocode({ lat, lng }: Coords): Promise<string | null> {
+async function reverseGeocode({ lat, lng }: Position): Promise<string | null> {
   const key = `${lat.toFixed(2)},${lng.toFixed(2)}`
   const cached = placeCache.get(key)
   if (cached !== undefined) return cached

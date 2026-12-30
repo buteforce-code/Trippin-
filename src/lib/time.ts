@@ -24,6 +24,11 @@ export function dateTimeLabel(iso: string): string {
   return new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 }
 
+/** "2:14 pm" from a timestamp, in local time. */
+export function timeLabel(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+}
+
 /** Local YYYY-MM-DD for a date (default today) — safe for <input type="date"> + DB date columns. */
 export function isoDate(d: Date = new Date()): string {
   const y = d.getFullYear()

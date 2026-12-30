@@ -4,7 +4,7 @@
  * screens keep calling `useTripSnapshot()` etc. with no arguments and stay
  * backward-compatible — they just resolve against `currentTripId`.
  */
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type {
   Announcement,
   AnnouncementChange,
@@ -13,6 +13,7 @@ import type {
   Expense,
   InviteInfo,
   JoinTripInput,
+  LivePosition,
   MediaItem,
   MediaViewSource,
   MemberDetail,
@@ -23,11 +24,13 @@ import type {
   Payment,
   PoolWrite,
   PostAnnouncementInput,
+  Stop,
   TripInvite,
   TripListItem,
   TripSnapshot,
   UpdateExpenseInput,
   UpdatePaymentInput,
+  Weather,
 } from '../data/types'
 import { tripRepository } from '../data'
 import { isUnreachable } from '../lib/errors'
@@ -43,6 +46,8 @@ export const tripKeys = {
   announcements: (tripId: string | null) => ['trip', 'announcements', tripId] as const,
   invites: (tripId: string | null) => ['trip', 'invites', tripId] as const,
   invite: (token: string) => ['invite', token] as const,
+  positions: (tripId: string | null) => ['trip', 'positions', tripId] as const,
+  weather: ['weather'] as const,
 }
 
 // ── Multi-trip / membership ────────────────────────────────────────────────
@@ -185,6 +190,71 @@ export function useDeleteMedia() {
     onSettled: (_done, _error, { tripId }) => {
       void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
     },
+  })
+}
+
+// ── The route ──────────────────────────────────────────────────────────────
+
+/** Holds the form open until the list behind it shows the change. */
+function refreshRoute(qc: QueryClient, tripId: string): Promise<void> {
+  void qc.invalidateQueries({ queryKey: tripKeys.weather })
+  return qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
+}
+
+export function useSaveStop() {
+  const qc = useQueryClient()
+  return useMutation<void, Error, { tripId: string; stop: Stop; isNew: boolean }>({
+    mutationFn: ({ tripId, stop, isNew }) => (isNew ? tripRepository.addStop(tripId, stop) : tripRepository.updateStop(tripId, stop)),
+    onSettled: (_done, _error, { tripId }) => refreshRoute(qc, tripId),
+  })
+}
+
+/** Removes a stop and offers to put it back. */
+export function useRemoveStop() {
+  const qc = useQueryClient()
+  const { offerUndo } = useUI()
+  return useMutation<(() => Promise<void>) | null, Error, { tripId: string; stop: Stop }>({
+    mutationFn: ({ stop }) => tripRepository.removeStop(stop.id),
+    onSuccess: (putBack, { tripId, stop }) => {
+      if (!putBack) return
+      offerUndo({
+        tripId,
+        detail: `Removed ${stop.name}`,
+        undo: async () => {
+          await putBack()
+          void refreshRoute(qc, tripId)
+        },
+      })
+    },
+    onSettled: (_done, _error, { tripId }) => refreshRoute(qc, tripId),
+  })
+}
+
+const WEATHER_KEPT_MS = 30 * 60 * 1000
+
+/** The weather now, by stop id. Only asked for when a stop has a place on the map. */
+export function useLiveWeather(stops: readonly Stop[]) {
+  return useQuery<Map<string, Weather>>({
+    queryKey: tripKeys.weather,
+    queryFn: () => tripRepository.liveWeather(),
+    enabled: stops.some(({ lat, lng }) => lat !== null && lng !== null),
+    staleTime: WEATHER_KEPT_MS,
+    retry: false,
+  })
+}
+
+const POSITIONS_EVERY_MS = 25_000
+/** After this long without word from a phone, nobody knows where it is. */
+const POSITION_KEPT_MS = 15 * 60 * 1000
+
+/** Who on the trip is sharing where they are. */
+export function usePositions(tripId: string | null) {
+  return useQuery<LivePosition[]>({
+    queryKey: tripKeys.positions(tripId),
+    queryFn: () => tripRepository.listPositions(tripId as string, new Date(Date.now() - POSITION_KEPT_MS)),
+    enabled: Boolean(tripId),
+    refetchInterval: POSITIONS_EVERY_MS,
+    refetchOnWindowFocus: true,
   })
 }
 

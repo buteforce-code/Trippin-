@@ -83,6 +83,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error
       },
       signOut: async () => {
+        // Only possible while still signed in. Without an answer, the position fades from the map by itself.
+        if (session) await supabase.from('live_locations').delete().eq('user_id', session.user.id)
         const { error } = await supabase.auth.signOut()
         if (error) throw error
         // Drop the persisted current-trip pointer so the next account doesn't
