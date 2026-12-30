@@ -74,10 +74,3 @@ export const subtle = {
   marginTop: 6,
   lineHeight: 1.4,
 } as const
-
-export const errorText = {
-  fontSize: 12,
-  color: '#d14328',
-  fontWeight: 700,
-  marginTop: 8,
-} as const

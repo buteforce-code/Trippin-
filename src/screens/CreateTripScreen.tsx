@@ -2,53 +2,43 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useCreateTrip } from '../hooks/queries'
 import { useTrip } from '../providers/TripProvider'
-import { card, errorText, heading, input, label, primaryBtn, screenWrap, subtle } from '../components/onboarding/formStyles'
+import { readTrip, type TripForm } from '../lib/tripForm'
+import { TripFields } from '../components/trips/TripFields'
+import { card, heading, input, label, primaryBtn, screenWrap, subtle } from '../components/onboarding/formStyles'
+import { ErrorNote } from '../components/ui/ErrorNote'
 import focus from '../components/ui/focus.module.css'
 
-type Status = 'idle' | 'busy' | 'error'
+const LINK = { color: 'var(--primary-d)', fontWeight: 800 } as const
+const NEW_TRIP: TripForm = { name: '', perHead: '5000', startDate: '', endDate: '' }
 
-/**
- * First-run / "new trip" screen. Name + per-head ₹ + your display name →
- * useCreateTrip → switch to it → navigate home. Caller becomes route_head.
- */
+/** Starts a trip. Whoever does becomes its Route Head. */
 export function CreateTripScreen() {
   const navigate = useNavigate()
-  const createTrip = useCreateTrip()
   const { setCurrentTripId, trips } = useTrip()
-  const [name, setName] = useState('')
-  const [perHead, setPerHead] = useState('')
+  const createTrip = useCreateTrip()
+  const [form, setForm] = useState(NEW_TRIP)
   const [nickname, setNickname] = useState('')
   const [fullName, setFullName] = useState('')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
-  const [status, setStatus] = useState<Status>('idle')
-  const [error, setError] = useState<string | null>(null)
+  const [mistake, setMistake] = useState<string | null>(null)
 
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    const tripName = name.trim()
-    if (!tripName) return
-    setStatus('busy')
-    setError(null)
-    try {
-      const perHeadNum = parseInt(perHead.replace(/[^\d]/g, ''), 10)
-      const newTripId = await createTrip.mutateAsync({
-        name: tripName,
-        perHead: Number.isFinite(perHeadNum) && perHeadNum > 0 ? perHeadNum : undefined,
-        fullName: fullName.trim() || undefined,
-        nickname: nickname.trim() || undefined,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-      })
-      setCurrentTripId(newTripId)
-      navigate('/home', { replace: true })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't create the trip. Try again.")
-      setStatus('error')
-    }
+  const change = (patch: Partial<TripForm>) => {
+    setForm({ ...form, ...patch })
+    setMistake(null)
   }
-
-  const hasTrips = trips.length > 0
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    const typed = readTrip(form)
+    if (typeof typed === 'string') return setMistake(typed)
+    createTrip.mutate(
+      { ...typed, nickname: nickname.trim() || undefined, fullName: fullName.trim() || undefined },
+      {
+        onSuccess: (tripId) => {
+          setCurrentTripId(tripId)
+          navigate('/home', { replace: true })
+        },
+      },
+    )
+  }
 
   return (
     <div className="app-bg" data-theme="lagoon" style={{ alignItems: 'center' }}>
@@ -58,101 +48,31 @@ export function CreateTripScreen() {
           <div style={subtle}>You'll be the Route Head — invite your crew, track the pool, and keep the gallery.</div>
         </div>
 
-        <form onSubmit={onSubmit} style={{ ...card, animation: 'krise 600ms cubic-bezier(.16,1,.3,1) 120ms both' }}>
-          <label htmlFor="trip-name" style={label}>Trip name</label>
-          <input
-            id="trip-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Goa '26"
-            required
-            className={focus.ring}
-            style={input}
-          />
-
-          <div style={{ marginTop: 16 }}>
-            <label htmlFor="trip-perhead" style={label}>Per-head contribution (₹)</label>
-            <input
-              id="trip-perhead"
-              inputMode="numeric"
-              value={perHead}
-              onChange={(e) => setPerHead(e.target.value.replace(/[^\d]/g, ''))}
-              placeholder="5000"
-              className={focus.ring}
-              style={input}
-            />
-          </div>
+        <form onSubmit={onSubmit} noValidate style={{ ...card, animation: 'krise 600ms cubic-bezier(.16,1,.3,1) 120ms both' }}>
+          <TripFields form={form} onChange={change} />
+          <div style={subtle}>The fee and the days can be changed later.</div>
 
           <div style={{ marginTop: 16 }}>
             <label htmlFor="trip-nickname" style={label}>Your nickname (shown to the crew)</label>
-            <input
-              id="trip-nickname"
-              value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
-              placeholder="e.g. Arjun"
-              className={focus.ring}
-              style={input}
-            />
+            <input id="trip-nickname" value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="e.g. Arjun" className={focus.ring} style={input} />
           </div>
-
-          {/* TODO(agent): full name is optional here; deeper onboarding lives on /onboarding. */}
           <div style={{ marginTop: 16 }}>
             <label htmlFor="trip-fullname" style={label}>Full name (optional)</label>
-            <input
-              id="trip-fullname"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Arjun Nair"
-              className={focus.ring}
-              style={input}
-            />
+            <input id="trip-fullname" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Arjun Nair" className={focus.ring} style={input} />
           </div>
 
-          <div style={{ marginTop: 16, display: 'flex', gap: 12 }}>
-            <div style={{ flex: 1 }}>
-              <label htmlFor="trip-startdate" style={label}>Start Date (optional)</label>
-              <input
-                id="trip-startdate"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className={focus.ring}
-                style={input}
-              />
-            </div>
-            <div style={{ flex: 1 }}>
-              <label htmlFor="trip-enddate" style={label}>End Date (optional)</label>
-              <input
-                id="trip-enddate"
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className={focus.ring}
-                style={input}
-              />
-            </div>
-          </div>
-
-          <div role="status" aria-live="polite">
-            {error && <div style={errorText}>{error}</div>}
-          </div>
-
-          <button
-            type="submit"
-            disabled={status === 'busy' || !name.trim()}
-            className={`pressable ${focus.ringOnDark}`}
-            style={{ ...primaryBtn, opacity: status === 'busy' || !name.trim() ? 0.6 : 1 }}
-          >
-            {status === 'busy' ? 'Creating…' : 'Create trip'}
+          <ErrorNote error={mistake ?? createTrip.error} />
+          <button type="submit" disabled={createTrip.isPending} className={`pressable ${focus.ringOnDark}`} style={{ ...primaryBtn, opacity: createTrip.isPending ? 0.6 : 1 }}>
+            {createTrip.isPending ? 'Creating…' : 'Create trip'}
           </button>
         </form>
 
         <div style={{ ...subtle, textAlign: 'center', marginTop: 16 }}>
-          Have an invite? <Link to="/join" style={{ color: 'var(--primary-d)', fontWeight: 800 }}>Join a trip</Link>
-          {hasTrips && (
+          Have an invite? <Link to="/join" style={LINK}>Join a trip</Link>
+          {trips.length > 0 && (
             <>
               {' · '}
-              <Link to="/my-trips" style={{ color: 'var(--primary-d)', fontWeight: 800 }}>Your trips</Link>
+              <Link to="/my-trips" style={LINK}>Your trips</Link>
             </>
           )}
         </div>

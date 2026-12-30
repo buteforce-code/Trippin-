@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom'
 import { useMembers, useRemoveMember, useSetMemberRole, useTripSnapshot } from '../../hooks/queries'
 import { useTrip } from '../../providers/TripProvider'
 import { useAuth } from '../../providers/AuthProvider'
@@ -14,6 +15,7 @@ interface MemberRosterProps {
  * Route Head additionally gets promote/demote controls per row (gated below).
  */
 export function MemberRoster({ tripId }: MemberRosterProps) {
+  const navigate = useNavigate()
   const { isRouteHead } = useTrip()
   const { session } = useAuth()
   const myUserId = session?.user.id ?? null
@@ -54,6 +56,7 @@ export function MemberRoster({ tripId }: MemberRosterProps) {
               setRole.reset()
               removeMember.mutate({ memberId: m.id })
             }}
+            onEditSelf={() => navigate('/onboarding')}
           />
         ))
       )}

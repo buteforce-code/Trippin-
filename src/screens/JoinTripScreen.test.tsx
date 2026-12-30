@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InviteInfo, JoinTripInput, TripListItem } from '../data/types'
+import { TripGate } from '../components/TripGate'
 import { TripProvider } from '../providers/TripProvider'
 import { UIProvider } from '../providers/UIProvider'
 import { JoinTripScreen } from './JoinTripScreen'
@@ -10,7 +11,7 @@ import { JoinTripScreen } from './JoinTripScreen'
 const GOOD = 'a'.repeat(32)
 const CLOSED = 'b'.repeat(32)
 const HILLS: InviteInfo = { tripId: 't-hills', tripName: 'Hill Trek', inviteRole: 'member', valid: true }
-const MINE: TripListItem = { id: 't-beach', name: 'Beach Trip', perHeadAmount: 5000, myRole: 'member', myOnboardingComplete: true }
+const MINE: TripListItem = { id: 't-beach', name: 'Beach Trip', perHeadAmount: 5000, startDate: null, endDate: null, myRole: 'member', myOnboardingComplete: true }
 
 const { repo } = vi.hoisted(() => ({ repo: { listMyTrips: vi.fn(), getInviteInfo: vi.fn(), joinTrip: vi.fn() } }))
 vi.mock('../data', () => ({ tripRepository: repo }))
@@ -24,7 +25,7 @@ function open(path: string) {
           <MemoryRouter initialEntries={[path]}>
             <Routes>
               <Route path="/join/:token?" element={<JoinTripScreen />} />
-              <Route path="/home" element={<p>Trip home</p>} />
+              <Route path="/home" element={<TripGate><p>Trip home</p></TripGate>} />
             </Routes>
           </MemoryRouter>
         </UIProvider>
@@ -59,6 +60,14 @@ describe('JoinTripScreen', () => {
     expect(repo.joinTrip).toHaveBeenCalledWith({ token: GOOD, nickname: 'Meera', fullName: undefined })
     expect(localStorage.getItem('trippin.currentTripId')).toBe(HILLS.tripId)
     expect(sessionStorage.getItem('trippin.pendingInvite')).toBeNull()
+  })
+
+  it('opens the very first trip somebody has', async () => {
+    repo.listMyTrips.mockResolvedValue([])
+    open(`/join/${GOOD}`)
+    expect(await screen.findByText('Hill Trek')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /join trip/i }))
+    expect(await screen.findByText('Trip home')).toBeInTheDocument()
   })
 
   it('accepts the whole message, not just the code', async () => {

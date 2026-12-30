@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { MemberDetail } from '../../data/types'
 import { TripProvider } from '../../providers/TripProvider'
@@ -42,7 +43,9 @@ async function askToRemoveRavi(): Promise<void> {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <TripProvider>
         <UIProvider>
-          <MemberRoster tripId="trip" />
+          <MemoryRouter>
+            <MemberRoster tripId="trip" />
+          </MemoryRouter>
         </UIProvider>
       </TripProvider>
     </QueryClientProvider>,

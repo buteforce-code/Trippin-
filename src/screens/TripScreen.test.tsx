@@ -60,7 +60,7 @@ describe('editing a stop', () => {
     type('Note', 'Homestay')
     fireEvent.click(button('Save changes'))
     await waitFor(() => expect(sheet()).not.toBeInTheDocument())
-    expect(repo.updateStop).toHaveBeenCalledWith('coorg', MADIKERI, { ...MADIKERI, note: 'Homestay' })
+    expect(repo.updateStop).toHaveBeenCalledWith('coorg', [MADIKERI], { ...MADIKERI, note: 'Homestay' })
   })
 
   it('says what is wrong next to the button, and saves nothing', async () => {

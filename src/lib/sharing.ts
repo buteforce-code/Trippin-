@@ -23,7 +23,7 @@ export function inOrder(write: () => Promise<void>): Promise<void> {
 }
 
 /** Switches off everything this person shares from this phone, then runs `leave`. */
-export async function stopSharing(userId: string, leave: () => Promise<void>): Promise<void> {
+export async function stopSharing(userId: string, leave: () => Promise<void> = async () => {}): Promise<void> {
   const mine = Object.keys(localStorage).filter((key) => key.startsWith(`${SHARE_KEY}.${userId}.`))
   for (const key of mine) localStorage.removeItem(key)
   return inOrder(leave)

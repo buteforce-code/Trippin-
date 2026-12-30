@@ -1,7 +1,7 @@
 /**
  * Supabase-backed TripRepository. Reads per-trip snapshots from the database;
  * writes to the money pool live in poolWrites.ts, photos and videos in mediaFiles.ts,
- * stops and live positions in route.ts.
+ * stops and live positions in route.ts, whole trips in trip.ts.
  *
  * The app is multi-trip: every read/write is scoped by an explicit `tripId`
  * supplied by TripProvider. A small per-trip write cache (names, for the log) is
@@ -16,6 +16,7 @@ import type {
   CreateInviteInput,
   CreateTripInput,
   Expense,
+  FailedTries,
   InviteInfo,
   JoinTripInput,
   LivePosition,
@@ -33,6 +34,7 @@ import type {
   Position,
   PostAnnouncementInput,
   Stop,
+  TripDetails,
   TripInvite,
   TripListItem,
   TripSnapshot,
@@ -44,6 +46,7 @@ import type { TripRepository } from './repository'
 import * as media from './mediaFiles'
 import * as pool from './poolWrites'
 import * as route from './route'
+import * as trip from './trip'
 import { changeRow, removeRow } from './rows'
 import { formatRelativeTime } from '../lib/time'
 
@@ -153,7 +156,7 @@ export class SupabaseTripRepository implements TripRepository {
     const tripIds = rows.map((r) => r.trip_id)
     const { data: trips, error: tripErr } = await this.client
       .from('trips')
-      .select('id, name, per_head_amount')
+      .select('id, name, per_head_amount, start_date, end_date')
       .in('id', tripIds)
       .order('created_at', { ascending: true })
     if (tripErr) throw tripErr
@@ -163,32 +166,23 @@ export class SupabaseTripRepository implements TripRepository {
       const m = memberByTrip.get(t.id)
       return {
         id: t.id,
-        name: t.name,
-        perHeadAmount: t.per_head_amount,
+        ...trip.mapTrip(t),
         myRole: (m?.role ?? 'member') as MemberRole,
         myOnboardingComplete: Boolean(m?.nickname && m.nickname.trim()),
       }
     })
   }
 
-  async createTrip({ name, perHead, fullName, nickname, startDate, endDate }: CreateTripInput): Promise<string> {
-    const { data, error } = await this.client.rpc('create_trip', {
-      p_name: name,
-      p_per_head: perHead,
-      p_full_name: fullName,
-      p_nickname: nickname,
-    })
-    if (error) throw error
-    const tripId = data as string
+  async createTrip(input: CreateTripInput, failed: FailedTries): Promise<string> {
+    return trip.createTrip(this.client, await this.signedInUserId(), input, failed)
+  }
 
-    if (startDate || endDate) {
-      const patch: { start_date?: string; end_date?: string } = {}
-      if (startDate) patch.start_date = startDate
-      if (endDate) patch.end_date = endDate
-      await this.client.from('trips').update(patch).eq('id', tripId)
-    }
+  async updateTrip(tripId: string, known: readonly TripDetails[], details: TripDetails): Promise<void> {
+    return trip.updateTrip(this.client, await this.author(tripId), tripId, known, details)
+  }
 
-    return tripId
+  async deleteTrip(tripId: string): Promise<void> {
+    return trip.deleteTrip(this.client, await this.signedInUserId(), tripId)
   }
 
   async joinTrip({ token, fullName, nickname }: JoinTripInput): Promise<string> {
@@ -382,8 +376,8 @@ export class SupabaseTripRepository implements TripRepository {
     return route.addStop(this.client, tripId, stop)
   }
 
-  async updateStop(tripId: string, seen: Stop, stop: Stop): Promise<void> {
-    return route.updateStop(this.client, tripId, seen, stop)
+  async updateStop(tripId: string, known: readonly Stop[], stop: Stop): Promise<void> {
+    return route.updateStop(this.client, tripId, known, stop)
   }
 
   async removeStop(id: string): Promise<(() => Promise<void>) | null> {
@@ -469,14 +463,21 @@ export class SupabaseTripRepository implements TripRepository {
     const patch: DB['public']['Tables']['members']['Update'] = {}
     if (fullName !== undefined) patch.full_name = fullName
     if (nickname !== undefined) patch.nickname = nickname
+    // The name that everyone sees next to payments and photos.
+    if (nickname) {
+      patch.name = nickname
+      patch.initials = [...nickname][0].toUpperCase()
+    }
     if (priorContributionNote !== undefined) patch.prior_contribution_note = priorContributionNote
 
-    const { error } = await this.client
+    const { data, error } = await this.client
       .from('members')
       .update(patch)
       .eq('trip_id', tripId)
       .eq('user_id', userId)
+      .select('id')
     if (error) throw error
+    if (data.length === 0) throw new Error('You are not on this trip any more.')
   }
 
   // ── Media URLs ───────────────────────────────────────────────────────────

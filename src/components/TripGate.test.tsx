@@ -8,7 +8,7 @@ import { TripProvider } from '../providers/TripProvider'
 import { MyTripsScreen } from '../screens/MyTripsScreen'
 import { TripGate } from './TripGate'
 
-const TRIP: TripListItem = { id: 't1', name: 'Beach Trip', perHeadAmount: 5000, myRole: 'member', myOnboardingComplete: true }
+const TRIP: TripListItem = { id: 't1', name: 'Beach Trip', perHeadAmount: 5000, startDate: null, endDate: null, myRole: 'member', myOnboardingComplete: true }
 const OFFLINE = { message: 'TypeError: Failed to fetch', code: '' }
 
 const { repo } = vi.hoisted(() => ({ repo: { listMyTrips: vi.fn() } }))

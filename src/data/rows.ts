@@ -8,7 +8,16 @@ import type { Database } from '../lib/database.types'
 
 type Client = SupabaseClient<Database>
 type Tables = Database['public']['Tables']
-type RowTable = 'announcements' | 'media' | 'stops' | 'trip_invites'
+type RowTable = 'announcements' | 'media' | 'stops' | 'trip_invites' | 'trips'
+
+/**
+ * What to write so that `next` is stored, leaving alone what somebody else may have changed.
+ * `known` holds every version that may be stored: the one on screen, and any try that failed.
+ */
+export function changedColumns<T extends object>(known: readonly T[], next: T): Partial<T> {
+  const differs = (column: string): boolean => known.some((version) => version[column as keyof T] !== next[column as keyof T])
+  return Object.fromEntries(Object.entries(next).filter(([column]) => differs(column))) as Partial<T>
+}
 
 async function isThere(client: Client, table: RowTable, id: string): Promise<boolean> {
   const { data, error } = await client.from(table).select('id').eq('id', id).maybeSingle()

@@ -12,6 +12,7 @@ import type {
   CreateInviteInput,
   CreateTripInput,
   Expense,
+  FailedTries,
   InviteInfo,
   JoinTripInput,
   LivePosition,
@@ -28,6 +29,7 @@ import type {
   Position,
   PostAnnouncementInput,
   Stop,
+  TripDetails,
   TripInvite,
   TripListItem,
   TripSnapshot,
@@ -41,8 +43,14 @@ export interface TripRepository {
   /** Trips the signed-in user is a member of (with that user's role). */
   listMyTrips(): Promise<TripListItem[]>
 
-  /** Create a trip; caller becomes route_head. Returns the new trip id. */
-  createTrip(input: CreateTripInput): Promise<string>
+  /** Create a trip; caller becomes route_head. Returns the new trip id. `failed` keeps a repeated try from making a second one. */
+  createTrip(input: CreateTripInput, failed: FailedTries): Promise<string>
+
+  /** Change the name, fee or dates (route_head + assistant). Only what differs from the `known` versions is written. */
+  updateTrip(tripId: string, known: readonly TripDetails[], details: TripDetails): Promise<void>
+
+  /** Delete a trip for everyone, with all that is in it (route_head only). */
+  deleteTrip(tripId: string): Promise<void>
 
   /** Join a trip via an invite token. Returns the joined trip id. */
   joinTrip(input: JoinTripInput): Promise<string>
@@ -82,8 +90,8 @@ export interface TripRepository {
 
   // The route (route_head + assistant). A stop that becomes the current one turns the one before it into a visited one.
   addStop(tripId: string, stop: Stop): Promise<void>
-  /** `seen` is the stop as it was on screen. Only what differs from it is written. */
-  updateStop(tripId: string, seen: Stop, stop: Stop): Promise<void>
+  /** Only what differs from the `known` versions, the one on screen and any try that failed, is written. */
+  updateStop(tripId: string, known: readonly Stop[], stop: Stop): Promise<void>
   /** Resolves to the way back, or to null when the stop was gone already. */
   removeStop(id: string): Promise<(() => Promise<void>) | null>
 

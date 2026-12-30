@@ -96,7 +96,6 @@ export function HomeHeader({ youName = 'Traveller', youInitial = 'T' }: HomeHead
           className={`pressable ${focus.ring}`}
           aria-label="Open activity log"
           style={{
-            position: 'relative',
             width: 38,
             height: 38,
             borderRadius: '50%',
@@ -115,18 +114,6 @@ export function HomeHeader({ youName = 'Traveller', youInitial = 'T' }: HomeHead
             <path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" />
             <path d="M12 7v5l3 2" />
           </svg>
-          <span
-            style={{
-              position: 'absolute',
-              top: 6,
-              right: 7,
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              background: 'var(--accent)',
-              border: '1.5px solid #fff',
-            }}
-          />
         </button>
 
         <div style={{ display: 'flex', gap: 6, background: '#fff', padding: 4, borderRadius: 30, boxShadow: '0 3px 12px rgba(11,77,74,.1)' }}>

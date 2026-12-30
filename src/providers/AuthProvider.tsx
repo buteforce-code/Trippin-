@@ -63,7 +63,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (next || event === 'SIGNED_OUT') setStatus('ready')
       // On sign-out, clear every cached query so the next account never sees
       // the previous user's trips/snapshot before a fresh fetch.
-      if (event === 'SIGNED_OUT') queryClient.clear()
+      if (event !== 'SIGNED_OUT') return
+      queryClient.clear()
+      // The session can end from another phone as well.
+      if (userId) void stopSharing(userId)
     })
     return () => {
       clearTimeout(tooLong)

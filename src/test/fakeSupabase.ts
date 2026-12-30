@@ -12,14 +12,34 @@ export class FakeSupabase {
   lostReplies = 0
   /** The next delete does its work, but its answer never arrives. */
   losesDeleteReply = false
+  /** What `rpc` calls. Each gets the arguments, and its result is the answer. */
+  functions: Record<string, (args: Row) => unknown> = {}
+  removedFiles: string[] = []
 
   constructor(tables: Record<string, Row[]>) {
     this.tables = tables
   }
 
+  async rpc(name: string, args: Row) {
+    const data = this.functions[name](args)
+    if (this.lostReplies === 0) return { data, error: null }
+    this.lostReplies -= 1
+    return { data: null, error: OFFLINE }
+  }
+
+  storage = {
+    from: (bucket: string) => ({
+      remove: async (paths: string[]) => {
+        if (this.failing.has('storage')) return { data: null, error: OFFLINE }
+        this.removedFiles = [...this.removedFiles, ...paths.map((path) => `${bucket}/${path}`)]
+        return { data: [], error: null }
+      },
+    }),
+  }
+
   from(table: string) {
     let filters: Row = {}
-    const matches = (row: Row) => Object.entries(filters).every(([k, v]) => row[k] === v)
+    const matches = (row: Row) => Object.entries(filters).every(([k, v]) => (Array.isArray(v) ? v.includes(row[k]) : row[k] === v))
     let run = (): Row[] => this.tables[table].filter(matches)
     const result = () => {
       if (this.failing.has(table)) return { data: null, error: OFFLINE }
@@ -43,6 +63,7 @@ export class FakeSupabase {
         return query
       },
       eq: (k: string, v: unknown) => query.match({ [k]: v }),
+      in: (k: string, v: unknown[]) => query.match({ [k]: v }),
       upsert: (row: Row, { ignoreDuplicates = false } = {}) => {
         run = () => {
           const old = this.tables[table].find((r) => r.id === row.id)

@@ -41,12 +41,12 @@ describe('arriving at a stop', () => {
   const seen: Stop = { ...VARKALA, id: 'c' }
 
   it('makes the earlier one a visited one, and leaves other trips alone', async () => {
-    await route.updateStop(client, 'trip', seen, { ...seen, state: 'current' })
+    await route.updateStop(client, 'trip', [seen], { ...seen, state: 'current' })
     expect(states()).toEqual({ a: 'done', b: 'done', c: 'current', other: 'current' })
   })
 
   it('makes a later one an upcoming one, when the wrong stop had been picked', async () => {
-    await route.updateStop(client, 'trip', { ...seen, id: 'a', state: 'done' }, { ...seen, id: 'a', state: 'current' })
+    await route.updateStop(client, 'trip', [{ ...seen, id: 'a', state: 'done' }], { ...seen, id: 'a', state: 'current' })
     expect(states()).toEqual({ a: 'current', b: 'upcoming', c: 'upcoming', other: 'current' })
   })
 
@@ -64,26 +64,34 @@ describe('correcting a stop on a phone that has not heard the latest', () => {
   })
 
   it('changes only what was corrected', async () => {
-    await route.updateStop(client, 'trip', old, { ...old, name: 'Varkala' })
+    await route.updateStop(client, 'trip', [old], { ...old, name: 'Varkala' })
     expect(stored('b')).toMatchObject({ name: 'Varkala', state: 'done', note: 'Beach first', nights: 3 })
     expect(states()).toEqual({ b: 'done', c: 'current' })
   })
 
   it('writes nothing when nothing was changed', async () => {
     db.failing.add('stops')
-    await route.updateStop(client, 'trip', old, { ...old })
+    await route.updateStop(client, 'trip', [old], { ...old })
+  })
+
+  it('takes back what a failed try may have written', async () => {
+    const lost: Stop = { ...old, note: 'Boats', state: 'done' }
+    db.tables.stops = [{ ...row('b', 1, 'done'), note: 'Boats' }, row('c', 5, 'current')]
+    await route.updateStop(client, 'trip', [old, lost], old)
+    expect(stored('b')).toMatchObject({ note: null })
+    expect(states()).toEqual({ b: 'current', c: 'upcoming' })
   })
 })
 
 describe('changing or removing a stop', () => {
   it('is refused in words for someone who may not, instead of looking done', async () => {
     db.locked.add('stops')
-    await expect(route.updateStop(client, 'trip', { ...VARKALA, id: 'a' }, { ...VARKALA, id: 'a', note: 'New' })).rejects.toThrow(/only the route head or an assistant/i)
+    await expect(route.updateStop(client, 'trip', [{ ...VARKALA, id: 'a' }], { ...VARKALA, id: 'a', note: 'New' })).rejects.toThrow(/only the route head or an assistant/i)
     await expect(route.removeStop(client, 'a')).rejects.toThrow(/only the route head or an assistant/i)
   })
 
   it('says when the stop is gone already', async () => {
-    await expect(route.updateStop(client, 'trip', VARKALA, { ...VARKALA, note: 'New' })).rejects.toThrow(/already been removed/i)
+    await expect(route.updateStop(client, 'trip', [VARKALA], { ...VARKALA, note: 'New' })).rejects.toThrow(/already been removed/i)
     expect(await route.removeStop(client, 'v')).toBeNull()
   })
 

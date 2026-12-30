@@ -159,6 +159,17 @@ describe('opening the app', () => {
     expect(localStorage.getItem('trippin.share.u1.goa')).toBeNull()
   })
 
+  it('stops sharing where this phone is when the session is ended from another one', async () => {
+    auth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null })
+    localStorage.setItem('trippin.share.u1.goa', '1')
+    open()
+    await screen.findByText('The app')
+    act(() => auth.listener('SIGNED_IN', SESSION))
+    expect(localStorage.getItem('trippin.share.u1.goa')).toBe('1')
+    act(() => auth.listener('SIGNED_OUT', null))
+    expect(localStorage.getItem('trippin.share.u1.goa')).toBeNull()
+  })
+
   it('tells an invited friend what signing in is for, and keeps their invite', async () => {
     const link = `/join/${'a'.repeat(32)}`
     window.history.replaceState(null, '', link)

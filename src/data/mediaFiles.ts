@@ -130,6 +130,34 @@ export async function deleteMedia(client: Client, item: MediaItem): Promise<void
   ])
 }
 
+const BATCH = 100
+
+/** Empties the gallery of a trip that is about to go, because afterwards nobody may touch its files. Can be repeated. */
+export async function deleteTripMedia(client: Client, tripId: string): Promise<void> {
+  const { data, error } = await client
+    .from('media')
+    .select('id, original_provider, storage_path_original, storage_path_thumb')
+    .eq('trip_id', tripId)
+    .limit(BATCH)
+  if (error) throw error
+  if (data.length === 0) return
+
+  const originals = data.map((row) => (row.original_provider === 'supabase' ? row.storage_path_original : null))
+  await removeFiles(client, ORIGINALS, originals)
+  await removeFiles(client, THUMBS, data.map((row) => row.storage_path_thumb))
+  const rows = await client.from('media').delete().in('id', data.map(({ id }) => id)).select('id')
+  if (rows.error) throw rows.error
+  if (rows.data.length === 0) throw new Error('The photos of this trip could not be deleted.')
+  await deleteTripMedia(client, tripId)
+}
+
+async function removeFiles(client: Client, bucket: string, paths: readonly (string | null)[]): Promise<void> {
+  const stored = paths.filter((path) => path !== null)
+  if (stored.length === 0) return
+  const { error } = await client.storage.from(bucket).remove(stored)
+  if (error) throw error
+}
+
 // ── Showing ────────────────────────────────────────────────────────────────
 
 const NO_ORIGINAL = 'The original of this one was never stored.'

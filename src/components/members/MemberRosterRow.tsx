@@ -25,6 +25,8 @@ interface MemberRosterRowProps {
   error: unknown
   onSetRole: (role: MemberRole) => void
   onRemove: () => void
+  /** Changes the viewer's own name. */
+  onEditSelf: () => void
 }
 
 interface RoleAction {
@@ -60,7 +62,7 @@ function roleActions(role: MemberRole, isLastRouteHead: boolean): RoleAction[] {
   return actions
 }
 
-export function MemberRosterRow({ member, paid, isSelf, canManage, isLastRouteHead, isBusy, error, onSetRole, onRemove }: MemberRosterRowProps) {
+export function MemberRosterRow({ member, paid, isSelf, canManage, isLastRouteHead, isBusy, error, onSetRole, onRemove, onEditSelf }: MemberRosterRowProps) {
   const displayName = member.nickname || member.name
   const actions = canManage && !isSelf ? roleActions(member.role, isLastRouteHead) : []
   const [isConfirming, setConfirming] = useState(false)
@@ -89,6 +91,11 @@ export function MemberRosterRow({ member, paid, isSelf, canManage, isLastRouteHe
         </div>
         {member.fullName && member.fullName !== displayName && (
           <div style={{ fontSize: 11.5, color: MUTED_TEXT, fontWeight: 600, marginTop: 3 }}>{member.fullName}</div>
+        )}
+        {isSelf && (
+          <button type="button" onClick={onEditSelf} className={`pressable ${focus.ring}`} style={{ ...QUIET_PILL, marginTop: 8 }}>
+            Edit my name
+          </button>
         )}
         {actions.length > 0 && !isConfirming && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>

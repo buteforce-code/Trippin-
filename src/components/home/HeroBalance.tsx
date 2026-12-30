@@ -3,9 +3,11 @@ interface HeroBalanceProps {
   collectedStr: string
   spentStr: string
   tripName: string
+  /** Where the trip is in its days, or empty. */
+  dayLabel: string
 }
 
-export function HeroBalance({ remainingStr, collectedStr, spentStr, tripName }: HeroBalanceProps) {
+export function HeroBalance({ remainingStr, collectedStr, spentStr, tripName, dayLabel }: HeroBalanceProps) {
   return (
     <div
       style={{
@@ -61,7 +63,7 @@ export function HeroBalance({ remainingStr, collectedStr, spentStr, tripName }: 
         <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.9, letterSpacing: '.2px' }}>Pool balance</div>
         <div style={{ fontSize: 43, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", lineHeight: 1.1, marginTop: 2 }}>{remainingStr}</div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 8, background: 'rgba(255,255,255,.18)', padding: '5px 11px', borderRadius: 20, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}>
-          {tripName} · Day 4 of 7
+          {[tripName, dayLabel].filter(Boolean).join(' · ')}
         </div>
       </div>
 

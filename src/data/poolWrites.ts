@@ -141,7 +141,7 @@ async function take<T extends PoolTable>(client: Client, table: T, copy: NewRow<
 // ── Activity log ───────────────────────────────────────────────────────────
 
 /** Resolves to whether the line was saved. */
-async function log(client: Client, ctx: WriteContext, kind: Database['public']['Enums']['log_kind'], detail: string): Promise<boolean> {
+export async function addToLog(client: Client, ctx: Pick<WriteContext, 'tripId' | 'userId' | 'actorName'>, kind: Database['public']['Enums']['log_kind'], detail: string): Promise<boolean> {
   const line = { trip_id: ctx.tripId, actor_user_id: ctx.userId, actor_name: ctx.actorName, kind, detail }
   const { error } = await client.from('activity_log').insert(line).abortSignal(giveUpAfter(LOOK_LIMIT_MS))
   return !error
@@ -156,12 +156,12 @@ async function finish(
 ): Promise<PoolWrite> {
   // The money is already saved here. Throwing for a lost log line would read as a
   // failed save and invite a second payment.
-  const isLogged = await log(client, ctx, kind, detail)
+  const isLogged = await addToLog(client, ctx, kind, detail)
   return {
     detail: isLogged ? detail : `${detail} (saved, but missing from the activity log)`,
     undo: async () => {
       await reverse()
-      await log(client, ctx, 'edit', `Undid: ${detail}`)
+      await addToLog(client, ctx, 'edit', `Undid: ${detail}`)
     },
   }
 }

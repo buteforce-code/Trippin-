@@ -1,6 +1,8 @@
 import { useNavigate } from 'react-router-dom'
 import { useTripSnapshot } from '../hooks/queries'
 import { useCountUp } from '../hooks/useCountUp'
+import { useTrip } from '../providers/TripProvider'
+import { tripDayLabel } from '../lib/time'
 import { computeCategoryBreakdown, computeMoneySummary, donutSegments, fmt, short } from '../lib/money'
 import { HomeHeader } from '../components/home/HomeHeader'
 import { HeroBalance } from '../components/home/HeroBalance'
@@ -66,6 +68,7 @@ function CrewIconButton() {
 
 export function HomeScreen() {
   const { data } = useTripSnapshot()
+  const { currentTrip } = useTrip()
   const t = useCountUp()
 
   if (!data) return <HomeHeader />
@@ -89,6 +92,7 @@ export function HomeScreen() {
         collectedStr={fmt(av(summary.collected))}
         spentStr={fmt(av(summary.spent))}
         tripName={data.tripName}
+        dayLabel={currentTrip ? tripDayLabel(currentTrip.startDate, currentTrip.endDate) : ''}
       />
       <StatChips perHeadStr={fmt(av(summary.perHead))} pendingStr={fmt(av(summary.pending))} />
       <ContributionsCard

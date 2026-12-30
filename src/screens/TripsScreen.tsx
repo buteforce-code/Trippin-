@@ -7,6 +7,7 @@ import { ROLE_BADGE } from '../components/members/roleBadgeStyles'
 import { MemberRoster } from '../components/members/MemberRoster'
 import { InvitePanel } from '../components/invites/InvitePanel'
 import { AccountPanel } from '../components/account/AccountPanel'
+import { TripSettings } from '../components/trips/TripSettings'
 
 const SECTION_TITLE = { fontSize: 15, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif" } as const
 
@@ -17,7 +18,7 @@ const SECTION_TITLE = { fontSize: 15, fontWeight: 800, fontFamily: "'Baloo 2',sa
  */
 export function TripsScreen() {
   const navigate = useNavigate()
-  const { trips, currentTripId, currentTrip, setCurrentTripId, isRouteHead, isLoadingTrips } = useTrip()
+  const { trips, currentTripId, currentTrip, setCurrentTripId, canEditMoney, isRouteHead, isLoadingTrips } = useTrip()
 
   const onSwitch = (id: string) => {
     setCurrentTripId(id)
@@ -117,6 +118,13 @@ export function TripsScreen() {
           </div>
         </button>
       </div>
+
+      {currentTrip && canEditMoney && (
+        <>
+          <div style={{ ...SECTION_TITLE, margin: '26px 2px 10px' }}>Trip details</div>
+          <TripSettings trip={currentTrip} canDelete={isRouteHead} />
+        </>
+      )}
 
       {currentTripId && (
         <>

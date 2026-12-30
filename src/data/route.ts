@@ -2,7 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
 import { isUnreachable } from '../lib/errors'
-import { changeRow, removeRow } from './rows'
+import { changedColumns, changeRow, removeRow } from './rows'
 import type { LivePosition, Position, Stop, Weather } from './types'
 
 type Client = SupabaseClient<Database>
@@ -63,13 +63,12 @@ export async function addStop(client: Client, tripId: string, stop: Stop): Promi
   await leaveOthers(client, tripId, stop)
 }
 
-/** Writes only what differs from `seen`, the stop as it was on screen, which can be older than what is stored. */
-export async function updateStop(client: Client, tripId: string, seen: Stop, stop: Stop): Promise<void> {
-  const before = toRow(seen)
-  const change = Object.fromEntries(Object.entries(toRow(stop)).filter(([column, value]) => value !== before[column as keyof typeof before]))
+/** `known` holds every version that may be stored: the stop as it was on screen, and any try that failed. */
+export async function updateStop(client: Client, tripId: string, known: readonly Stop[], stop: Stop): Promise<void> {
+  const change = changedColumns(known.map(toRow), toRow(stop))
   if (Object.keys(change).length === 0) return
   await changeRow(client, 'stops', stop.id, change, REFUSAL)
-  if (stop.state !== seen.state) await leaveOthers(client, tripId, stop)
+  if (change.state) await leaveOthers(client, tripId, stop)
 }
 
 async function readStop(client: Client, id: string): Promise<StopRow | null> {

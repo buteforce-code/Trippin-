@@ -109,7 +109,7 @@ function TextField({ label, value, onChange, placeholder, inputMode }: TextField
 function StateField({ stop, value, onChange }: { stop: Stop; value: StopState; onChange: (state: StopState) => void }) {
   const { data } = useTripSnapshot()
   const isArriving = value === 'current' && stop.state !== 'current'
-  const others = isArriving && data ? data.stops.filter((s) => s.state === 'current') : []
+  const others = isArriving && data ? data.stops.filter((s) => s.state === 'current' && s.id !== stop.id) : []
 
   return (
     <>

@@ -4,14 +4,15 @@
  * screens keep calling `useTripSnapshot()` etc. with no arguments and stay
  * backward-compatible — they just resolve against `currentTripId`.
  */
-import { useMemo } from 'react'
-import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useRef } from 'react'
+import { keepPreviousData, notifyManager, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type {
   Announcement,
   AnnouncementChange,
   CreateInviteInput,
   CreateTripInput,
   Expense,
+  FailedTries,
   InviteInfo,
   JoinTripInput,
   LivePosition,
@@ -26,6 +27,7 @@ import type {
   PoolWrite,
   PostAnnouncementInput,
   Stop,
+  TripDetails,
   TripInvite,
   TripListItem,
   TripSnapshot,
@@ -62,11 +64,56 @@ export function useMyTrips() {
   })
 }
 
+/**
+ * Asks for the list of trips again, and waits until the screens have it. They are told a moment
+ * after the answer is in, and the way into a trip is decided by what they know.
+ */
+async function relistTrips(qc: QueryClient): Promise<void> {
+  await qc.invalidateQueries({ queryKey: tripKeys.myTrips })
+  await new Promise<void>((done) => notifyManager.schedule(done))
+}
+
+const NO_TRIES: FailedTries = { names: [], knownIds: [] }
+
+/** Remembers its failed tries, so that pressing the button again never makes a second trip. */
 export function useCreateTrip() {
   const qc = useQueryClient()
+  const { trips, isLoadingTrips, tripsError } = useTrip()
+  const tries = useRef(NO_TRIES)
   return useMutation<string, Error, CreateTripInput>({
-    mutationFn: (input) => tripRepository.createTrip(input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.myTrips }),
+    mutationFn: (input) => {
+      const failed = tries.current.names.length > 0 ? tries.current : { ...NO_TRIES, knownIds: trips.map(({ id }) => id) }
+      // Without the list there is no telling an older trip of the same name from one of these tries.
+      if (!isLoadingTrips && !tripsError) tries.current = { ...failed, names: [...failed.names, input.name] }
+      return tripRepository.createTrip(input, failed)
+    },
+    onSuccess: () => relistTrips(qc),
+  })
+}
+
+export function useUpdateTrip() {
+  const qc = useQueryClient()
+  const tries = useRef<TripDetails[]>([])
+  return useMutation<void, Error, { trip: TripListItem; details: TripDetails }>({
+    mutationFn: ({ trip, details }) => {
+      const known = [trip, ...tries.current]
+      tries.current = [...tries.current, details]
+      return tripRepository.updateTrip(trip.id, known, details)
+    },
+    onSettled: (_done, _error, { trip }) =>
+      Promise.all([qc.invalidateQueries({ queryKey: tripKeys.myTrips }), qc.invalidateQueries({ queryKey: tripKeys.snapshot(trip.id) })]),
+  })
+}
+
+export function useDeleteTrip() {
+  const qc = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: (tripId) => tripRepository.deleteTrip(tripId),
+    // Off the list at once, so that nothing asks for a trip that is no longer there.
+    onSuccess: (_done, tripId) => qc.setQueryData<TripListItem[]>(tripKeys.myTrips, (old) => old?.filter(({ id }) => id !== tripId)),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: tripKeys.myTrips })
+    },
   })
 }
 
@@ -74,7 +121,7 @@ export function useJoinTrip() {
   const qc = useQueryClient()
   return useMutation<string, Error, JoinTripInput>({
     mutationFn: (input) => tripRepository.joinTrip(input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.myTrips }),
+    onSuccess: () => relistTrips(qc),
   })
 }
 
@@ -200,8 +247,14 @@ export function useDeleteMedia() {
 /** `seen` is the stop as it was on screen, or null for a new one. */
 export function useSaveStop() {
   const qc = useQueryClient()
+  const tries = useRef<Stop[]>([])
   return useMutation<void, Error, { tripId: string; seen: Stop | null; stop: Stop }>({
-    mutationFn: ({ tripId, seen, stop }) => (seen ? tripRepository.updateStop(tripId, seen, stop) : tripRepository.addStop(tripId, stop)),
+    mutationFn: ({ tripId, seen, stop }) => {
+      if (!seen) return tripRepository.addStop(tripId, stop)
+      const known = [seen, ...tries.current]
+      tries.current = [...tries.current, stop]
+      return tripRepository.updateStop(tripId, known, stop)
+    },
     // Holds the form open until the list behind it shows the change.
     onSettled: (_done, _error, { tripId }) => qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) }),
   })
@@ -238,7 +291,7 @@ export function useLiveWeather(stops: readonly Stop[]) {
     queryFn: () => tripRepository.liveWeather(),
     enabled: places.length > 0,
     staleTime: WEATHER_KEPT_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: places.length > 0 ? keepPreviousData : undefined,
     retry: false,
   })
 }
@@ -299,10 +352,12 @@ export function useUpdateMyOnboarding() {
   const qc = useQueryClient()
   return useMutation<void, Error, OnboardingInput>({
     mutationFn: (input) => tripRepository.updateMyOnboarding(input),
-    onSuccess: (_data, input) => {
-      qc.invalidateQueries({ queryKey: tripKeys.members(input.tripId) })
-      qc.invalidateQueries({ queryKey: tripKeys.myTrips })
-      qc.invalidateQueries({ queryKey: tripKeys.snapshot(input.tripId) })
+    onSuccess: (_data, { tripId }) => {
+      void qc.invalidateQueries({ queryKey: tripKeys.members(tripId) })
+      void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
+      // The trip opens only once the list says that they are done, even when it can't be asked for again.
+      qc.setQueryData<TripListItem[]>(tripKeys.myTrips, (old) => old?.map((trip) => (trip.id === tripId ? { ...trip, myOnboardingComplete: true } : trip)))
+      return relistTrips(qc)
     },
   })
 }

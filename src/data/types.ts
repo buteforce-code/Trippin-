@@ -10,11 +10,18 @@ export type QualityLabel = '4K' | 'HQ'
 /** The current user's permission level inside a single trip. */
 export type MemberRole = 'route_head' | 'assistant' | 'member'
 
-/** A trip the signed-in user belongs to, plus that user's role in it. */
-export interface TripListItem {
-  id: string
+/** What the people who run a trip can change about it. */
+export interface TripDetails {
   name: string
   perHeadAmount: number
+  /** YYYY-MM-DD, or null while nobody has set it. */
+  startDate: string | null
+  endDate: string | null
+}
+
+/** A trip the signed-in user belongs to, plus that user's role in it. */
+export interface TripListItem extends TripDetails {
+  id: string
   /** The signed-in user's role for this trip. */
   myRole: MemberRole
   /** Whether the signed-in user has finished onboarding (set a nickname) for this trip. */
@@ -66,13 +73,17 @@ export interface InviteInfo {
   valid: boolean
 }
 
-export interface CreateTripInput {
-  name: string
-  perHead?: number
+export interface CreateTripInput extends TripDetails {
   fullName?: string
   nickname?: string
-  startDate?: string
-  endDate?: string
+}
+
+/** Tries to create a trip that failed, or whose answer never arrived. */
+export interface FailedTries {
+  /** What the trip was called each time. */
+  names: readonly string[]
+  /** The trips that were there before the first one. */
+  knownIds: readonly string[]
 }
 
 export interface JoinTripInput {
