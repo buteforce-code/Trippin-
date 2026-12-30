@@ -1,45 +1,57 @@
-import { Suspense } from 'react'
+import { Suspense, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useTheme } from '../../providers/ThemeProvider'
 import { useUI } from '../../providers/UIProvider'
 import { useTrip } from '../../providers/TripProvider'
 import { useTripRealtime } from '../../hooks/useTripRealtime'
 import { BottomNav } from './BottomNav'
+import { UndoToast } from './UndoToast'
 import { AddExpenseSheet } from '../sheets/AddExpenseSheet'
 import { ActivityLogSheet } from '../sheets/ActivityLogSheet'
+import { MemberPaymentsSheet } from '../sheets/MemberPaymentsSheet'
 import { RecordPaymentSheet } from '../sheets/RecordPaymentSheet'
 import { EditExpenseSheet } from '../sheets/EditExpenseSheet'
+import { SheetHost } from '../sheets/sheetHost'
 import styles from './MobileFrame.module.css'
 
 export function MobileFrame() {
   const { theme } = useTheme()
-  const { addSheetOpen, logSheetOpen, recordTarget, editTarget } = useUI()
+  const { addSheetOpen, logSheetOpen, recordMemberId, paymentsMemberId, editTarget, undoOffer, dismissUndo } = useUI()
   const { canEditMoney } = useTrip()
+  const [frame, setFrame] = useState<HTMLElement | null>(null)
   useTripRealtime()
 
   return (
     <div className="app-bg">
       {/* paddingTop clears the device status bar / notch when installed as a PWA */}
-      <div className={styles.frame} data-theme={theme} style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div ref={setFrame} className={styles.frame} data-theme={theme} style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <div className={styles.ambient} aria-hidden="true">
           <div className={`${styles.blob} ${styles.blobSun}`} />
           <div className={`${styles.blob} ${styles.blobPrimary}`} />
           <div className={`${styles.blob} ${styles.blobAccent}`} />
         </div>
 
-        <div className={styles.scroll}>
-          <Suspense fallback={null}>
-            <Outlet />
-          </Suspense>
-        </div>
+        <SheetHost value={frame}>
+          <div className={styles.scroll}>
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
+          </div>
 
-        {/* Money-editing sheets are gated to route_head + assistant; the log is read-only for all. */}
-        {addSheetOpen && canEditMoney && <AddExpenseSheet />}
-        {logSheetOpen && <ActivityLogSheet />}
-        {recordTarget && canEditMoney && <RecordPaymentSheet target={recordTarget} />}
-        {editTarget && canEditMoney && <EditExpenseSheet expense={editTarget} />}
+          {/* Money-editing sheets are gated to route_head + assistant; the log and payments are readable by all. */}
+          {addSheetOpen && canEditMoney && <AddExpenseSheet />}
+          {logSheetOpen && <ActivityLogSheet />}
+          {paymentsMemberId && <MemberPaymentsSheet memberId={paymentsMemberId} />}
+          {recordMemberId && canEditMoney && <RecordPaymentSheet memberId={recordMemberId} />}
+          {editTarget && canEditMoney && <EditExpenseSheet expense={editTarget} />}
+        </SheetHost>
 
         <BottomNav />
+
+        {/* At the top, so it never covers the buttons at the foot of a sheet. */}
+        <div role="status" className={styles.toastSlot}>
+          {undoOffer && <UndoToast key={undoOffer.key} write={undoOffer} onClose={dismissUndo} />}
+        </div>
       </div>
     </div>
   )

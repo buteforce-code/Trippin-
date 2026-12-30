@@ -1,28 +1,29 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
-import type { Expense } from '../data/types'
-
-export interface RecordTarget {
-  memberIndex: number
-  /** clean member name (no "(you)" suffix), for the sheet heading + log. */
-  name: string
-  /** rupees still owed by this member (0 → "add extra" mode). */
-  owed: number
-}
+import type { Expense, PoolWrite } from '../data/types'
 
 interface UIContextValue {
   addSheetOpen: boolean
   logSheetOpen: boolean
-  recordTarget: RecordTarget | null
-  /** The expense being edited (Edit Expense sheet), or null. */
+  /** Member whose new payment is being recorded, or null. */
+  recordMemberId: string | null
+  /** Member whose past payments are listed, or null. */
+  paymentsMemberId: string | null
+  /** The expense being edited, or null. */
   editTarget: Expense | null
+  /** The latest pool write, while its undo is on offer. `key` changes with every write. */
+  undoOffer: (PoolWrite & { key: number }) | null
   openAddSheet: () => void
   closeAddSheet: () => void
   openLogSheet: () => void
   closeLogSheet: () => void
-  openRecordSheet: (target: RecordTarget) => void
+  openRecordSheet: (memberId: string) => void
   closeRecordSheet: () => void
+  openPaymentsSheet: (memberId: string) => void
+  closePaymentsSheet: () => void
   openEditSheet: (expense: Expense) => void
   closeEditSheet: () => void
+  offerUndo: (write: PoolWrite) => void
+  dismissUndo: () => void
 }
 
 const UIContext = createContext<UIContextValue | null>(null)
@@ -30,25 +31,31 @@ const UIContext = createContext<UIContextValue | null>(null)
 export function UIProvider({ children }: { children: ReactNode }) {
   const [addSheetOpen, setAddSheetOpen] = useState(false)
   const [logSheetOpen, setLogSheetOpen] = useState(false)
-  const [recordTarget, setRecordTarget] = useState<RecordTarget | null>(null)
+  const [recordMemberId, setRecordMemberId] = useState<string | null>(null)
+  const [paymentsMemberId, setPaymentsMemberId] = useState<string | null>(null)
   const [editTarget, setEditTarget] = useState<Expense | null>(null)
+  const [undoOffer, setUndoOffer] = useState<UIContextValue['undoOffer']>(null)
 
-  const value = useMemo<UIContextValue>(
+  const actions = useMemo(
     () => ({
-      addSheetOpen,
-      logSheetOpen,
-      recordTarget,
-      editTarget,
       openAddSheet: () => setAddSheetOpen(true),
       closeAddSheet: () => setAddSheetOpen(false),
       openLogSheet: () => setLogSheetOpen(true),
       closeLogSheet: () => setLogSheetOpen(false),
-      openRecordSheet: (target: RecordTarget) => setRecordTarget(target),
-      closeRecordSheet: () => setRecordTarget(null),
-      openEditSheet: (expense: Expense) => setEditTarget(expense),
+      openRecordSheet: setRecordMemberId,
+      closeRecordSheet: () => setRecordMemberId(null),
+      openPaymentsSheet: setPaymentsMemberId,
+      closePaymentsSheet: () => setPaymentsMemberId(null),
+      openEditSheet: setEditTarget,
       closeEditSheet: () => setEditTarget(null),
+      offerUndo: (write: PoolWrite) => setUndoOffer((prev) => ({ ...write, key: (prev?.key ?? 0) + 1 })),
+      dismissUndo: () => setUndoOffer(null),
     }),
-    [addSheetOpen, logSheetOpen, recordTarget, editTarget],
+    [],
+  )
+  const value = useMemo<UIContextValue>(
+    () => ({ addSheetOpen, logSheetOpen, recordMemberId, paymentsMemberId, editTarget, undoOffer, ...actions }),
+    [addSheetOpen, logSheetOpen, recordMemberId, paymentsMemberId, editTarget, undoOffer, actions],
   )
 
   return <UIContext.Provider value={value}>{children}</UIContext.Provider>

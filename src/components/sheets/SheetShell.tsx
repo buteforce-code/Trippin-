@@ -1,22 +1,43 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useContext, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { SheetHost } from './sheetHost'
 
 interface SheetShellProps {
   onClose: () => void
   children: ReactNode
-  /** Accessible name for the dialog — announced by screen readers on open. */
+  /** Accessible name for the dialog, announced by screen readers on open. */
   ariaLabel: string
-  maxHeight?: string
-  /** Extra styles for the panel (e.g. display:flex for the scrolling log). */
-  panelStyle?: CSSProperties
+  /** Buttons that stay in view while the content above them scrolls. */
+  footer?: ReactNode
+  /** Raise it for a sheet that opens on top of another one. */
   zIndex?: number
 }
 
-/** Slide-up bottom sheet with a dimmed backdrop and a grab handle. */
-export function SheetShell({ onClose, children, ariaLabel, maxHeight = '88%', panelStyle, zIndex = 40 }: SheetShellProps) {
-  return (
-    <div style={{ position: 'absolute', inset: 0, zIndex }}>
+/** Slide-up bottom sheet with a dimmed backdrop and a grab handle. Escape closes it. */
+export function SheetShell({ onClose, children, ariaLabel, footer, zIndex = 40 }: SheetShellProps) {
+  const host = useContext(SheetHost)
+  const panel = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const opener = document.activeElement
+    panel.current?.focus({ preventScroll: true })
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+    }
+  }, [])
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    e.stopPropagation()
+    onClose()
+  }
+
+  const sheet = (
+    <div onKeyDown={handleKeyDown} style={{ position: 'absolute', inset: 0, zIndex }}>
       <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(8,50,48,.45)', animation: 'kfade .2s ease' }} aria-hidden="true" />
       <div
+        ref={panel}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
@@ -25,18 +46,24 @@ export function SheetShell({ onClose, children, ariaLabel, maxHeight = '88%', pa
           left: 0,
           right: 0,
           bottom: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          maxHeight: '88%',
+          overflow: 'hidden',
+          outline: 'none',
           background: '#fff',
           borderRadius: '28px 28px 0 0',
-          padding: '10px 22px 26px',
           animation: 'ksheet .34s cubic-bezier(.2,.9,.3,1)',
-          maxHeight,
-          overflowY: 'auto',
-          ...panelStyle,
         }}
       >
-        <div style={{ width: 44, height: 5, borderRadius: 3, background: '#dfeae7', margin: '0 auto 14px', flex: 'none' }} />
-        {children}
+        <div style={{ minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: footer ? '10px 22px 2px' : '10px 22px 26px' }}>
+          <div style={{ width: 44, height: 5, borderRadius: 3, background: '#dfeae7', margin: '0 auto 14px' }} />
+          {children}
+        </div>
+        {footer && <div style={{ flex: 'none', padding: '10px 22px 26px' }}>{footer}</div>}
       </div>
     </div>
   )
+
+  return host ? createPortal(sheet, host) : sheet
 }

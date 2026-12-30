@@ -4,10 +4,12 @@ import { useTripSnapshot } from '../hooks/queries'
 import { useUI } from '../providers/UIProvider'
 import { useTrip } from '../providers/TripProvider'
 import { useCountUp } from '../hooks/useCountUp'
+import { CATS, CATEGORY_ORDER } from '../lib/catalog'
 import { computeDailyBreakdown, computeMoneySummary, expenseDayISO, fmt } from '../lib/money'
 import { MemberRow } from '../components/money/MemberRow'
 import { ExpenseRow } from '../components/money/ExpenseRow'
 import { DayBarChart } from '../components/money/DayBarChart'
+import { LeftoverCard } from '../components/money/LeftoverCard'
 import { FilterChips, type FilterChip } from '../components/ui/FilterChips'
 import { MUTED_TEXT } from '../components/ui/a11y'
 import focus from '../components/ui/focus.module.css'
@@ -17,15 +19,12 @@ type MoneyTab = 'in' | 'out'
 
 const EXPENSE_FILTERS: FilterChip[] = [
   { key: 'all', label: 'All' },
-  { key: 'stay', label: 'Stay' },
-  { key: 'food', label: 'Food' },
-  { key: 'travel', label: 'Travel' },
-  { key: 'activities', label: 'Activities' },
+  ...CATEGORY_ORDER.map((key) => ({ key, label: CATS[key].label })),
 ]
 
 export function MoneyScreen() {
   const { data } = useTripSnapshot()
-  const { openRecordSheet, openEditSheet } = useUI()
+  const { openRecordSheet, openPaymentsSheet, openEditSheet } = useUI()
   const { canEditMoney, myRole } = useTrip()
   const t = useCountUp()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -90,12 +89,7 @@ export function MoneyScreen() {
             <SummaryTile value={summary.pendingCount} label="Pending" color="#e0573f" />
           </div>
 
-          <LeftoverCard
-            remaining={av(summary.remaining)}
-            spent={summary.spent}
-            collected={summary.collected}
-            settlePerHead={summary.settlePerHead}
-          />
+          <LeftoverCard summary={summary} remaining={av(summary.remaining)} />
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginTop: 12, background: 'var(--tint)', borderRadius: 14, padding: '11px 13px' }}>
             <span style={{ fontSize: 16 }}>{canEditMoney ? '⚡' : '👀'}</span>
@@ -110,21 +104,20 @@ export function MoneyScreen() {
             </div>
           </div>
 
-          <div style={{ fontSize: 14, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", margin: '18px 2px 10px' }}>{data.members.length} travellers</div>
+          <div style={{ margin: '18px 2px 10px' }}>
+            <div style={{ fontSize: 14, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif" }}>{data.members.length} travellers</div>
+            <div style={{ fontSize: 11.5, fontWeight: 600, color: MUTED_TEXT }}>
+              {canEditMoney ? 'Tap a name to see, fix or remove their payments.' : 'Tap a name to see their payments.'}
+            </div>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-            {data.members.map((m, i) => (
+            {data.members.map((m) => (
               <MemberRow
-                key={i}
+                key={m.id}
                 member={m}
                 perHeadFee={data.perHeadFee}
-                canRecord={canEditMoney}
-                onRecord={() =>
-                  openRecordSheet({
-                    memberIndex: i,
-                    name: m.name.replace(' (you)', ''),
-                    owed: Math.max(0, data.perHeadFee - m.paid),
-                  })
-                }
+                onOpen={() => openPaymentsSheet(m.id)}
+                onRecord={canEditMoney ? () => openRecordSheet(m.id) : undefined}
               />
             ))}
           </div>
@@ -169,38 +162,6 @@ function SummaryTile({ value, label, color }: { value: number; label: string; co
     <div style={{ flex: 1, background: '#fff', borderRadius: 15, padding: '11px 8px', textAlign: 'center', boxShadow: '0 4px 12px rgba(11,77,74,.05)' }}>
       <div style={{ fontSize: 19, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", color }}>{value}</div>
       <div style={{ fontSize: 10.5, fontWeight: 700, color: MUTED_TEXT }}>{label}</div>
-    </div>
-  )
-}
-
-interface LeftoverCardProps {
-  /** Already count-up-animated remaining-in-pool value. */
-  remaining: number
-  spent: number
-  collected: number
-  /** remaining / members — back per head (+) or short per head (−). */
-  settlePerHead: number
-}
-
-/** "Leftover in the pool" — what's unspent + the settle-up split per head.
- *  Surfaces the trip's extra / leftover money in one glance. */
-function LeftoverCard({ remaining, spent, collected, settlePerHead }: LeftoverCardProps) {
-  const short = settlePerHead < 0
-  const settleAbs = Math.abs(Math.round(settlePerHead))
-  return (
-    <div style={{ marginTop: 12, background: '#fff', borderRadius: 'var(--radius-lg)', padding: '14px 16px', boxShadow: '0 4px 12px rgba(11,77,74,.05)', display: 'flex', alignItems: 'center', gap: 14 }}>
-      <div style={{ width: 46, height: 46, borderRadius: 14, background: 'var(--tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flex: 'none' }} aria-hidden="true">
-        {short ? '⚠️' : '🪙'}
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 11.5, fontWeight: 700, color: MUTED_TEXT }}>Leftover in the pool</div>
-        <div style={{ fontSize: 24, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", lineHeight: 1.1, color: short ? '#e0573f' : 'var(--ink)' }}>{fmt(remaining)}</div>
-        <div style={{ fontSize: 11, fontWeight: 600, color: MUTED_TEXT, marginTop: 2 }}>{fmt(spent)} spent of {fmt(collected)} collected</div>
-      </div>
-      <div style={{ textAlign: 'right', flex: 'none' }}>
-        <div style={{ fontSize: 15, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", color: short ? '#e0573f' : 'var(--green)' }}>{fmt(settleAbs)}</div>
-        <div style={{ fontSize: 10, fontWeight: 700, color: MUTED_TEXT, lineHeight: 1.2 }}>{short ? 'more / head' : 'back / head'}</div>
-      </div>
     </div>
   )
 }

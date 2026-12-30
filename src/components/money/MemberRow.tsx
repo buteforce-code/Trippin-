@@ -6,9 +6,10 @@ import type { Member } from '../../data/types'
 interface MemberRowProps {
   member: Member
   perHeadFee: number
-  onRecord: () => void
-  /** Whether the viewer may record payments (route_head + assistant). */
-  canRecord?: boolean
+  /** Opens the list of this member's payments. */
+  onOpen: () => void
+  /** Left out for people who may not record payments. */
+  onRecord?: () => void
 }
 
 interface MemberView {
@@ -27,7 +28,7 @@ interface MemberView {
 function buildView(m: Member, fee: number): MemberView {
   const full = m.paid >= fee
   const partial = m.paid > 0 && m.paid < fee
-  const splitTxt = `${m.splits} split${m.splits > 1 ? 's' : ''}`
+  const splitTxt = `${m.splits} payment${m.splits > 1 ? 's' : ''}`
   const feeStr = `₹${fee.toLocaleString('en-IN')}`
   return {
     opacity: full ? 1 : partial ? 0.78 : 0.4,
@@ -46,25 +47,36 @@ function buildView(m: Member, fee: number): MemberView {
   }
 }
 
-export function MemberRow({ member, perHeadFee, onRecord, canRecord = true }: MemberRowProps) {
+export function MemberRow({ member, perHeadFee, onOpen, onRecord }: MemberRowProps) {
   const v = buildView(member, perHeadFee)
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#fff', borderRadius: 'var(--radius-md)', padding: '12px 14px', boxShadow: '0 4px 12px rgba(11,77,74,.05)' }}>
-      <Avatar initials={member.initials} color={member.color} size={38} opacity={v.opacity} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <span style={{ fontSize: 14.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{member.name}</span>
-          {member.organizer && <span style={{ fontSize: 11, color: '#F2A93B', flex: 'none' }}>★</span>}
-        </div>
-        <div style={{ fontSize: 11.5, color: MUTED_TEXT, fontWeight: 600, margin: '3px 0 7px' }}>{v.sub}</div>
-        <div style={{ height: 6, background: 'var(--bg)', borderRadius: 4, overflow: 'hidden' }}>
-          <div style={{ height: '100%', width: v.barW, background: v.barColor, borderRadius: 4, transition: 'width .4s' }} />
-        </div>
-      </div>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#fff', borderRadius: 'var(--radius-md)', paddingRight: 14, boxShadow: '0 4px 12px rgba(11,77,74,.05)' }}>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`See ${member.name}’s payments`}
+        className={`pressable ${focus.ring}`}
+        style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0, border: 'none', background: 'none', cursor: 'pointer', textAlign: 'left', color: 'inherit', padding: '12px 0 12px 14px' }}
+      >
+        <Avatar initials={member.initials} color={member.color} size={38} opacity={v.opacity} />
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span style={{ fontSize: 14.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+              {member.name}
+              {member.isYou && ' (you)'}
+            </span>
+            {member.organizer && <span style={{ fontSize: 11, color: '#F2A93B', flex: 'none' }}>★</span>}
+          </span>
+          <span style={{ display: 'block', fontSize: 11.5, color: MUTED_TEXT, fontWeight: 600, margin: '3px 0 7px' }}>{v.sub}</span>
+          <span style={{ display: 'block', height: 6, background: 'var(--bg)', borderRadius: 4, overflow: 'hidden' }}>
+            <span style={{ display: 'block', height: '100%', width: v.barW, background: v.barColor, borderRadius: 4, transition: 'width .4s' }} />
+          </span>
+        </span>
+      </button>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 7, flex: 'none' }}>
         <span style={{ fontSize: 10.5, fontWeight: 800, padding: '5px 10px', borderRadius: 20, background: v.badgeBg, color: v.badgeColor, whiteSpace: 'nowrap' }}>{v.status}</span>
-        {canRecord && (
+        {onRecord && (
           <button
             type="button"
             onClick={onRecord}

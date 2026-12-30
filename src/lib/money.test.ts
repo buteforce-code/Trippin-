@@ -3,8 +3,10 @@ import {
   computeCategoryBreakdown,
   computeDailyBreakdown,
   computeMoneySummary,
+  computeSettlements,
   donutSegments,
   fmt,
+  parseAmount,
   short,
 } from './money'
 import type { CategoryKey, Expense, Member } from '../data/types'
@@ -12,6 +14,8 @@ import type { CategoryKey, Expense, Member } from '../data/types'
 const PER_HEAD_FEE = 5000
 
 const member = (paid: number): Member => ({
+  id: `m-${paid}`,
+  isYou: false,
   name: 'M',
   initials: 'M',
   color: '#000',
@@ -47,6 +51,47 @@ const SEED_EXPENSES: Expense[] = [
   expense('travel', 3200),
   expense('activities', 1200),
 ]
+describe('parseAmount', () => {
+  it('reads what people type', () => {
+    expect(parseAmount('1,500')).toBe(1500)
+    expect(parseAmount('₹ 5000')).toBe(5000)
+  })
+
+  it('treats a decimal point as paise, not as extra digits', () => {
+    expect(parseAmount('500.50')).toBe(501)
+    expect(parseAmount('500.20')).toBe(500)
+  })
+
+  it('returns 0 when there is no amount', () => {
+    expect(parseAmount('')).toBe(0)
+    expect(parseAmount('.')).toBe(0)
+    expect(parseAmount('abc')).toBe(0)
+  })
+})
+
+describe('computeSettlements', () => {
+  it('gives everyone the same back when everyone paid the same', () => {
+    const settled = computeSettlements([member(5000), member(5000)], [expense('food', 4000)])
+    expect(settled.map((s) => s.amount)).toEqual([3000, 3000])
+  })
+
+  it('charges the person who has not paid, not the ones who have', () => {
+    const settled = computeSettlements([member(5000), member(0)], [expense('food', 4000)])
+    expect(settled.map((s) => s.amount)).toEqual([3000, -2000])
+  })
+
+  it('hands back exactly what is left in the pool', () => {
+    const settled = computeSettlements(SEED_MEMBERS, SEED_EXPENSES)
+    expect(settled.reduce((a, s) => a + s.amount, 0)).toBeCloseTo(30000 - 21400, 5)
+  })
+})
+
+describe('pending', () => {
+  it('still counts what one person owes when another has paid extra', () => {
+    expect(computeMoneySummary([member(10000), member(0)], [], PER_HEAD_FEE).pending).toBe(5000)
+  })
+})
+
 describe('fmt', () => {
   it('formats whole rupees with en-IN grouping', () => {
     expect(fmt(30000)).toBe('₹30,000')

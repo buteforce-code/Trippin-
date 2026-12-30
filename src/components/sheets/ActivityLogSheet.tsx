@@ -1,24 +1,24 @@
 import { useTripSnapshot } from '../../hooks/queries'
+import { useTrip } from '../../providers/TripProvider'
 import { useUI } from '../../providers/UIProvider'
 import { LogRow } from '../ui/LogRow'
 import { SheetShell } from './SheetShell'
-import { MUTED_TEXT } from '../ui/a11y'
+import { SHEET_SUBTITLE, SHEET_TITLE } from './sheetStyles'
 
 export function ActivityLogSheet() {
   const { closeLogSheet } = useUI()
+  const { canEditMoney } = useTrip()
   const { data } = useTripSnapshot()
   const log = data?.log ?? []
 
   return (
-    <SheetShell onClose={closeLogSheet} maxHeight="86%" panelStyle={{ display: 'flex', flexDirection: 'column' }} zIndex={41} ariaLabel="Activity log">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4, flex: 'none' }}>
-        <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "'Baloo 2',sans-serif", whiteSpace: 'nowrap' }}>Activity log</div>
-        <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.4px', color: 'var(--primary-d)', background: 'var(--tint)', padding: '3px 8px', borderRadius: 9, whiteSpace: 'nowrap' }}>Route Head</span>
+    <SheetShell onClose={closeLogSheet} zIndex={41} ariaLabel="Activity log">
+      <div style={SHEET_TITLE}>Activity log</div>
+      <div style={SHEET_SUBTITLE}>
+        Every payment, expense and change to the pool.
+        {canEditMoney && ' Spotted a mistake? Open Money and tap the person or the expense to fix it.'}
       </div>
-      <div style={{ fontSize: 12.5, color: MUTED_TEXT, fontWeight: 600, marginBottom: 16, flex: 'none' }}>
-        Every add, edit &amp; split payment — full audit trail of the pool.
-      </div>
-      <div style={{ overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 6 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {log.map((entry, i) => (
           <LogRow key={i} entry={entry} />
         ))}

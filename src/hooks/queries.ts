@@ -15,16 +15,20 @@ import type {
   MemberDetail,
   MemberRole,
   NewExpenseInput,
+  NewPaymentInput,
   OnboardingInput,
+  PoolWrite,
   PostAnnouncementInput,
   TripInvite,
   TripListItem,
   TripSnapshot,
   UpdateExpenseInput,
+  UpdatePaymentInput,
   UploadMediaInput,
 } from '../data/types'
 import { tripRepository } from '../data'
 import { useTrip } from '../providers/TripProvider'
+import { useUI } from '../providers/UIProvider'
 import { MY_TRIPS_KEY } from '../providers/tripKeys'
 
 // ── Query key factories (exported so other agents can target/invalidate them) ──
@@ -89,44 +93,51 @@ export function useTripSnapshot() {
   })
 }
 
-export function useAddExpense() {
+/** A write to the money pool. On success the undo it returns is offered on screen. */
+function usePoolWrite<Input>(write: (tripId: string, input: Input) => Promise<PoolWrite>) {
   const qc = useQueryClient()
   const { currentTripId } = useTrip()
-  return useMutation({
-    mutationFn: (input: NewExpenseInput) =>
-      tripRepository.addExpense(currentTripId as string, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) }),
+  const { offerUndo } = useUI()
+  const refresh = () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) })
+  return useMutation<PoolWrite, Error, Input>({
+    mutationFn: (input) => write(currentTripId as string, input),
+    onSuccess: ({ detail, undo }) =>
+      offerUndo({
+        detail,
+        undo: async () => {
+          await undo()
+          void refresh()
+        },
+      }),
+    // A refused write often means the list on screen is out of date, so refresh either way.
+    onSettled: () => {
+      void refresh()
+    },
   })
+}
+
+export function useAddExpense() {
+  return usePoolWrite((tripId, input: NewExpenseInput) => tripRepository.addExpense(tripId, input))
 }
 
 export function useUpdateExpense() {
-  const qc = useQueryClient()
-  const { currentTripId } = useTrip()
-  return useMutation({
-    mutationFn: (input: UpdateExpenseInput) =>
-      tripRepository.updateExpense(currentTripId as string, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) }),
-  })
+  return usePoolWrite((tripId, input: UpdateExpenseInput) => tripRepository.updateExpense(tripId, input))
 }
 
 export function useDeleteExpense() {
-  const qc = useQueryClient()
-  const { currentTripId } = useTrip()
-  return useMutation({
-    mutationFn: ({ id, title, amount }: { id: string; title: string; amount: number }) =>
-      tripRepository.deleteExpense(currentTripId as string, id, title, amount),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) }),
-  })
+  return usePoolWrite((tripId, id: string) => tripRepository.deleteExpense(tripId, id))
 }
 
 export function useRecordPayment() {
-  const qc = useQueryClient()
-  const { currentTripId } = useTrip()
-  return useMutation({
-    mutationFn: ({ memberIndex, amount }: { memberIndex: number; amount?: number }) =>
-      tripRepository.recordPayment(currentTripId as string, memberIndex, amount),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tripKeys.snapshot(currentTripId) }),
-  })
+  return usePoolWrite((tripId, input: NewPaymentInput) => tripRepository.recordPayment(tripId, input))
+}
+
+export function useUpdatePayment() {
+  return usePoolWrite((tripId, input: UpdatePaymentInput) => tripRepository.updatePayment(tripId, input))
+}
+
+export function useDeletePayment() {
+  return usePoolWrite((tripId, id: string) => tripRepository.deletePayment(tripId, id))
 }
 
 export function useUploadMedia() {

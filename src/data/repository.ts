@@ -17,12 +17,15 @@ import type {
   MemberDetail,
   MemberRole,
   NewExpenseInput,
+  NewPaymentInput,
   OnboardingInput,
+  PoolWrite,
   PostAnnouncementInput,
   TripInvite,
   TripListItem,
   TripSnapshot,
   UpdateExpenseInput,
+  UpdatePaymentInput,
   UploadMediaInput,
 } from './types'
 
@@ -54,21 +57,13 @@ export interface TripRepository {
   listInvites(tripId: string): Promise<TripInvite[]>
 
   // ── Per-trip writes ──────────────────────────────────────────────────────
-  /** Append an expense + its activity-log entry. */
-  addExpense(tripId: string, input: NewExpenseInput): Promise<void>
-
-  /** Edit an existing expense + write an `edit` activity-log entry. */
-  updateExpense(tripId: string, input: UpdateExpenseInput): Promise<void>
-
-  /** Delete an expense + write an `edit` activity-log entry. */
-  deleteExpense(tripId: string, id: string, title: string, amount: number): Promise<void>
-
-  /**
-   * Record a contribution for a member. `amount` omitted = settle the full
-   * remaining balance (prototype behavior); a value = a partial split payment.
-   * Bumps split count and prepends a payment log entry.
-   */
-  recordPayment(tripId: string, memberIndex: number, amount?: number): Promise<void>
+  // Every pool write adds an activity-log line and returns its own undo.
+  addExpense(tripId: string, input: NewExpenseInput): Promise<PoolWrite>
+  updateExpense(tripId: string, input: UpdateExpenseInput): Promise<PoolWrite>
+  deleteExpense(tripId: string, id: string): Promise<PoolWrite>
+  recordPayment(tripId: string, input: NewPaymentInput): Promise<PoolWrite>
+  updatePayment(tripId: string, input: UpdatePaymentInput): Promise<PoolWrite>
+  deletePayment(tripId: string, id: string): Promise<PoolWrite>
 
   /** Upload original media (untouched) + a generated thumbnail to the shared bucket. */
   uploadMedia(tripId: string, input: UploadMediaInput): Promise<void>

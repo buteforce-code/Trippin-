@@ -1,11 +1,10 @@
 /**
- * Supabase-backed TripRepository. Reads per-trip snapshots from the database
- * (money math stays server-authoritative via aggregated balances) and writes
- * expenses / contributions / announcements plus their activity-log entries.
+ * Supabase-backed TripRepository. Reads per-trip snapshots from the database;
+ * writes to the money pool live in poolWrites.ts.
  *
  * The app is multi-trip: every read/write is scoped by an explicit `tripId`
- * supplied by TripProvider. A small per-trip write cache (display order, clean
- * names, current paid totals) is populated on each getSnapshot.
+ * supplied by TripProvider. A small per-trip write cache (names, current paid
+ * totals) is populated on each getSnapshot.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
@@ -22,18 +21,21 @@ import type {
   MemberDetail,
   MemberRole,
   NewExpenseInput,
+  NewPaymentInput,
   OnboardingInput,
+  PoolWrite,
   PostAnnouncementInput,
   StopState,
   TripInvite,
   TripListItem,
   TripSnapshot,
   UpdateExpenseInput,
+  UpdatePaymentInput,
   UploadMediaInput,
 } from './types'
 import type { TripRepository } from './repository'
-import { CATS } from '../lib/catalog'
-import { formatRelativeTime, isoDate, shortLabelFromISO } from '../lib/time'
+import * as pool from './poolWrites'
+import { formatRelativeTime } from '../lib/time'
 import {
   classifyQuality,
   detectDevice,
@@ -65,18 +67,24 @@ async function drivePutOriginal(uploadUrl: string, file: File): Promise<string> 
 
 type DB = Database
 type MemberRow = DB['public']['Tables']['members']['Row']
-
-interface WriteContext {
-  tripId: string
-  userId: string | null
-  actorName: string
-  perHeadFee: number
-  /** member rows in display order, with their current paid total. */
-  members: { id: string; name: string; paid: number }[]
-}
+type PaymentRow = DB['public']['Tables']['contributions']['Row']
 
 function mapStopState(state: DB['public']['Enums']['stop_state']): StopState {
   return state === 'upcoming' ? 'up' : state
+}
+
+function mapMember(m: MemberRow, payments: readonly PaymentRow[], userId: string | null): Member {
+  const own = payments.filter((p) => p.member_id === m.id)
+  return {
+    id: m.id,
+    name: m.name,
+    initials: m.initials,
+    color: m.avatar_color,
+    paid: own.reduce((sum, p) => sum + p.amount, 0),
+    splits: own.length,
+    organizer: m.is_organizer,
+    isYou: userId !== null && m.user_id === userId,
+  }
 }
 
 function mapMemberDetail(m: MemberRow): MemberDetail {
@@ -98,19 +106,21 @@ function mapMemberDetail(m: MemberRow): MemberDetail {
 
 export class SupabaseTripRepository implements TripRepository {
   /** Per-trip write context, keyed by tripId, refreshed on each getSnapshot. */
-  private ctxByTrip = new Map<string, WriteContext>()
+  private ctxByTrip = new Map<string, pool.WriteContext>()
   private readonly client: SupabaseClient<DB>
 
   constructor(client: SupabaseClient<DB>) {
     this.client = client
   }
 
+  /** From the stored session, so an outage surfaces as an error instead of looking like "signed out". */
   private async currentUserId(): Promise<string | null> {
-    const { data } = await this.client.auth.getUser()
-    return data.user?.id ?? null
+    const { data, error } = await this.client.auth.getSession()
+    if (error) throw error
+    return data.session?.user.id ?? null
   }
 
-  private ctx(tripId: string): WriteContext {
+  private ctx(tripId: string): pool.WriteContext {
     const ctx = this.ctxByTrip.get(tripId)
     if (!ctx) throw new Error('Trip context missing — load the trip snapshot first.')
     return ctx
@@ -209,60 +219,46 @@ export class SupabaseTripRepository implements TripRepository {
     if (tripErr) throw tripErr
     if (!trip) throw new Error('Trip not found, or you no longer have access to it.')
 
-    const [membersRes, balancesRes, expensesRes, stopsRes, mediaRes, logRes] = await Promise.all([
+    const [membersRes, paymentsRes, expensesRes, stopsRes, mediaRes, logRes] = await Promise.all([
       this.client.from('members').select('*').eq('trip_id', trip.id).order('sort_order'),
-      this.client.from('member_balances').select('*').eq('trip_id', trip.id),
+      this.client.from('contributions').select('*').eq('trip_id', trip.id).order('created_at', { ascending: false }),
       this.client.from('expenses').select('*').eq('trip_id', trip.id),
       this.client.from('stops').select('*').eq('trip_id', trip.id).order('order_index'),
       this.client.from('media').select('*').eq('trip_id', trip.id).order('created_at', { ascending: false }),
       this.client.from('activity_log').select('*').eq('trip_id', trip.id).order('created_at', { ascending: false }),
     ])
-    for (const res of [membersRes, balancesRes, expensesRes, stopsRes, mediaRes, logRes]) {
+    for (const res of [membersRes, paymentsRes, expensesRes, stopsRes, mediaRes, logRes]) {
       if (res.error) throw res.error
     }
 
-    const balanceByMember = new Map<string, { paid: number; splits: number }>()
-    for (const b of balancesRes.data ?? []) {
-      if (b.member_id) balanceByMember.set(b.member_id, { paid: b.paid ?? 0, splits: b.splits ?? 0 })
-    }
-
     const memberRows = (membersRes.data ?? []) as MemberRow[]
-    const members: Member[] = memberRows.map((m) => {
-      const bal = balanceByMember.get(m.id) ?? { paid: 0, splits: 0 }
-      const isYou = userId != null && m.user_id === userId
-      return {
-        name: isYou ? `${m.name} (you)` : m.name,
-        initials: m.initials,
-        color: m.avatar_color,
-        paid: bal.paid,
-        splits: bal.splits,
-        organizer: m.is_organizer,
-      }
-    })
+    const paymentRows = (paymentsRes.data ?? []) as PaymentRow[]
+    const members = memberRows.map((m) => mapMember(m, paymentRows, userId))
 
-    // Map uploader user_id → member display name, for the gallery's "added by".
-    const uploaderByUserId = new Map<string, string>(
+    // user_id → display name, for "recorded by" and the gallery's "added by".
+    const nameByUserId = new Map<string, string>(
       memberRows.filter((m) => m.user_id).map((m) => [m.user_id as string, m.name]),
     )
 
-    // Cache everything writes need (display order, clean names, current paid).
-    const youRow = memberRows.find((m) => userId != null && m.user_id === userId)
     this.ctxByTrip.set(trip.id, {
       tripId: trip.id,
       userId,
-      actorName: youRow?.name ?? 'Route Head',
+      actorName: members.find((m) => m.isYou)?.name ?? 'Route Head',
       perHeadFee: trip.per_head_amount,
-      members: memberRows.map((m) => ({
-        id: m.id,
-        name: m.name,
-        paid: balanceByMember.get(m.id)?.paid ?? 0,
-      })),
+      members,
     })
 
     return {
       tripName: trip.name,
       perHeadFee: trip.per_head_amount,
       members,
+      payments: paymentRows.map((p) => ({
+        id: p.id,
+        memberId: p.member_id,
+        amount: p.amount,
+        recordedBy: nameByUserId.get(p.recorded_by ?? '') ?? '',
+        createdAt: p.created_at,
+      })),
       expenses: (expensesRes.data ?? []).map((e) => ({
         id: e.id,
         title: e.title,
@@ -303,7 +299,7 @@ export class SupabaseTripRepository implements TripRepository {
         thumbPath: m.storage_path_thumb,
         originalPath: m.storage_path_original,
         originalProvider: m.original_provider === 'drive' ? 'drive' : 'supabase',
-        uploaderName: m.uploader_user_id ? uploaderByUserId.get(m.uploader_user_id) ?? null : null,
+        uploaderName: m.uploader_user_id ? nameByUserId.get(m.uploader_user_id) ?? null : null,
         locationTag: m.location_tag,
       })),
     }
@@ -356,90 +352,28 @@ export class SupabaseTripRepository implements TripRepository {
 
   // ── Per-trip writes ──────────────────────────────────────────────────────
 
-  async addExpense(tripId: string, { amount, title, cat, spentOn }: NewExpenseInput): Promise<void> {
-    if (!amount) return
-    const ctx = this.ctx(tripId)
-    const finalTitle = title || `${CATS[cat].label} expense`
-    const day = spentOn || isoDate()
-
-    const { error: expErr } = await this.client.from('expenses').insert({
-      trip_id: ctx.tripId,
-      title: finalTitle,
-      category: cat,
-      amount,
-      paid_by: ctx.actorName,
-      date_label: shortLabelFromISO(day),
-      spent_on: day,
-      created_by: ctx.userId,
-    })
-    if (expErr) throw expErr
-
-    await this.log(ctx, 'expense', `Added ${finalTitle} · ₹${amount.toLocaleString('en-IN')}`)
+  async addExpense(tripId: string, input: NewExpenseInput): Promise<PoolWrite> {
+    return pool.addExpense(this.client, this.ctx(tripId), input)
   }
 
-  async updateExpense(tripId: string, { id, amount, title, cat, spentOn }: UpdateExpenseInput): Promise<void> {
-    if (!amount) return
-    const ctx = this.ctx(tripId)
-    const finalTitle = title || `${CATS[cat].label} expense`
-
-    const patch: DB['public']['Tables']['expenses']['Update'] = {
-      title: finalTitle,
-      category: cat,
-      amount,
-    }
-    if (spentOn) {
-      patch.spent_on = spentOn
-      patch.date_label = shortLabelFromISO(spentOn)
-    }
-
-    const { error } = await this.client
-      .from('expenses')
-      .update(patch)
-      .eq('id', id)
-      .eq('trip_id', ctx.tripId)
-    if (error) throw error
-
-    await this.log(ctx, 'edit', `Edited ${finalTitle} · ₹${amount.toLocaleString('en-IN')}`)
+  async updateExpense(tripId: string, input: UpdateExpenseInput): Promise<PoolWrite> {
+    return pool.updateExpense(this.client, this.ctx(tripId), input)
   }
 
-  async deleteExpense(tripId: string, id: string, title: string, amount: number): Promise<void> {
-    const ctx = this.ctx(tripId)
-    const { error } = await this.client
-      .from('expenses')
-      .delete()
-      .eq('id', id)
-      .eq('trip_id', ctx.tripId)
-    if (error) throw error
-
-    await this.log(ctx, 'edit', `Removed ${title} · ₹${amount.toLocaleString('en-IN')}`)
+  async deleteExpense(tripId: string, id: string): Promise<PoolWrite> {
+    return pool.deleteExpense(this.client, this.ctx(tripId), id)
   }
 
-  async recordPayment(tripId: string, memberIndex: number, amount?: number): Promise<void> {
-    const ctx = this.ctx(tripId)
-    const member = ctx.members[memberIndex]
-    if (!member) return
-    const owed = Math.max(0, ctx.perHeadFee - member.paid)
-    // amount omitted → settle the remaining balance; a value → record exactly that
-    // (may exceed `owed` so members can top the pool up with extra money).
-    const pay = amount == null ? owed : Math.max(0, Math.round(amount))
-    if (pay <= 0) return
+  async recordPayment(tripId: string, input: NewPaymentInput): Promise<PoolWrite> {
+    return pool.recordPayment(this.client, this.ctx(tripId), input)
+  }
 
-    const { error: contribErr } = await this.client.from('contributions').insert({
-      trip_id: ctx.tripId,
-      member_id: member.id,
-      amount: pay,
-      recorded_by: ctx.userId,
-    })
-    if (contribErr) throw contribErr
+  async updatePayment(tripId: string, input: UpdatePaymentInput): Promise<PoolWrite> {
+    return pool.updatePayment(this.client, this.ctx(tripId), input)
+  }
 
-    const money = `₹${pay.toLocaleString('en-IN')}`
-    const detail =
-      owed <= 0
-        ? `Added ${member.name}'s extra ${money} into the pool`
-        : pay > owed
-          ? `Recorded ${member.name}'s payment · ${money} (incl. extra)`
-          : `Recorded ${member.name}'s payment · ${money}`
-    await this.log(ctx, 'payment', detail)
+  async deletePayment(tripId: string, id: string): Promise<PoolWrite> {
+    return pool.deletePayment(this.client, this.ctx(tripId), id)
   }
 
   async uploadMedia(tripId: string, { files, stopKey }: UploadMediaInput): Promise<void> {
@@ -618,16 +552,5 @@ export class SupabaseTripRepository implements TripRepository {
       .createSignedUrl(item.originalPath, 3600)
     if (!data?.signedUrl) return null
     return { kind: item.isVideo ? 'video' : 'image', url: data.signedUrl }
-  }
-
-  private async log(ctx: WriteContext, kind: DB['public']['Enums']['log_kind'], detail: string): Promise<void> {
-    const { error } = await this.client.from('activity_log').insert({
-      trip_id: ctx.tripId,
-      actor_user_id: ctx.userId,
-      actor_name: ctx.actorName,
-      kind,
-      detail,
-    })
-    if (error) throw error
   }
 }

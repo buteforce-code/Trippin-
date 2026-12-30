@@ -98,14 +98,33 @@ export interface CreateInviteInput {
 }
 
 export interface Member {
+  id: string
   name: string
   initials: string
   color: string
-  /** Total paid into the pool (sum of contribution rows in production). */
+  /** Total paid into the pool: the sum of this member's payments. */
   paid: number
-  /** Number of split payments made. */
+  /** Number of payments made. */
   splits: number
   organizer?: boolean
+  /** True for the signed-in user's own row. */
+  isYou: boolean
+}
+
+/** One payment a member made into the pool. */
+export interface Payment {
+  id: string
+  memberId: string
+  amount: number
+  /** Who wrote it down. Empty when that person has left the trip. */
+  recordedBy: string
+  createdAt: string
+}
+
+/** What a write to the pool did, in words, and the way back. */
+export interface PoolWrite {
+  detail: string
+  undo: () => Promise<void>
 }
 
 export interface Expense {
@@ -180,26 +199,39 @@ export interface TripSnapshot {
   tripName: string
   perHeadFee: number
   members: Member[]
+  /** Every payment into the pool, newest first. */
+  payments: Payment[]
   expenses: Expense[]
   log: LogEntry[]
   stops: Stop[]
   media: MediaItem[]
 }
 
-export interface NewExpenseInput {
+/**
+ * New rows carry an id chosen by the sheet that creates them, so pressing save
+ * again after a dropped connection rewrites the same row instead of adding a second.
+ */
+export interface NewPaymentInput {
+  id: string
+  memberId: string
   amount: number
-  title: string
-  cat: CategoryKey
-  /** Day the money was spent (YYYY-MM-DD). Omitted → today. */
-  spentOn?: string | null
 }
 
-/** Edit an existing expense (Route Head / Assistant). Writes an `edit` log entry. */
-export interface UpdateExpenseInput {
+export interface UpdatePaymentInput {
+  id: string
+  amount: number
+}
+
+export interface NewExpenseInput {
   id: string
   amount: number
   title: string
   cat: CategoryKey
-  /** Day the money was spent (YYYY-MM-DD). Omitted → left unchanged. */
-  spentOn?: string | null
+  /** Name of whoever paid the shop. The cost comes out of the pool either way. */
+  payer: string
+  /** Day the money was spent (YYYY-MM-DD). */
+  spentOn: string
 }
+
+/** Edit an existing expense (Route Head / Assistant). Writes an `edit` log entry. */
+export type UpdateExpenseInput = NewExpenseInput

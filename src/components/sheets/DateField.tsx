@@ -1,15 +1,6 @@
 import { isoDate, isoDaysAgo } from '../../lib/time'
-import { MUTED_TEXT } from '../ui/a11y'
+import { FIELD_LABEL } from './sheetStyles'
 import focus from '../ui/focus.module.css'
-
-const LABEL_STYLE = {
-  fontSize: 12,
-  fontWeight: 800,
-  color: MUTED_TEXT,
-  marginBottom: 9,
-  textTransform: 'uppercase',
-  letterSpacing: '.4px',
-} as const
 
 interface DateFieldProps {
   /** Selected day, YYYY-MM-DD. */
@@ -38,7 +29,7 @@ export function DateField({ value, onChange }: DateFieldProps) {
 
   return (
     <>
-      <div style={LABEL_STYLE}>When?</div>
+      <div style={FIELD_LABEL}>When?</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 18, flexWrap: 'wrap', alignItems: 'center' }}>
         {quickDays.map(({ label, day }) => {
           const active = value === day

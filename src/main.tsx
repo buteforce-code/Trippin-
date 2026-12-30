@@ -18,6 +18,9 @@ registerSW({ immediate: true })
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { staleTime: 30_000, refetchOnWindowFocus: false },
+    // The default holds an offline save and sends it later without a word, which is how
+    // a payment gets recorded twice. Try at once instead, and show the failure.
+    mutations: { networkMode: 'always' },
   },
 })
 

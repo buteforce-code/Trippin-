@@ -11,6 +11,11 @@ export function fmt(n: number): string {
   return '₹' + Math.round(n).toLocaleString('en-IN')
 }
 
+/** Whole rupees from what someone typed ("1,500", "₹500.50"). 0 when there is no usable number. */
+export function parseAmount(text: string): number {
+  return Math.round(parseFloat(text.replace(/[^\d.]/g, ''))) || 0
+}
+
 /** Compact form used inside the donut: "₹21.4k", "₹8.6k", "₹950". */
 export function short(n: number): string {
   return n >= 1000
@@ -21,6 +26,7 @@ export function short(n: number): string {
 export interface MoneySummary {
   collected: number
   expected: number
+  /** What members still owe. One person's extra never hides another's shortfall. */
   pending: number
   spent: number
   remaining: number
@@ -47,7 +53,7 @@ export function computeMoneySummary(
   const partialCount = members.filter((m) => m.paid > 0 && m.paid < perHeadFee).length
   const pendingCount = members.filter((m) => m.paid === 0).length
   const expected = totalMembers * perHeadFee
-  const pending = expected - collected
+  const pending = members.reduce((a, m) => a + Math.max(0, perHeadFee - m.paid), 0)
   const remaining = collected - spent
   const perHead = totalMembers ? spent / totalMembers : 0
   const settlePerHead = totalMembers ? remaining / totalMembers : 0
@@ -67,6 +73,19 @@ export function computeMoneySummary(
     pendingCount,
     totalMembers,
   }
+}
+
+export interface Settlement {
+  memberId: string
+  name: string
+  /** Positive: the pool owes them this much. Negative: they still owe the pool. */
+  amount: number
+}
+
+/** Who gets what back if the trip ended now: what each person paid, less an equal share of the spending. */
+export function computeSettlements(members: readonly Member[], expenses: readonly Expense[]): Settlement[] {
+  const spent = expenses.reduce((a, e) => a + e.amount, 0)
+  return members.map((m) => ({ memberId: m.id, name: m.name, amount: m.paid - spent / members.length }))
 }
 
 export interface CategorySlice {

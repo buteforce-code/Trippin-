@@ -74,14 +74,11 @@ export function HomeScreen() {
   const categories = computeCategoryBreakdown(data.expenses)
   const av = (n: number) => n * t
 
-  // The signed-in member is tagged with a "(you)" suffix in the snapshot.
-  const youMember = data.members.find((m) => m.name.includes('(you)'))
-  const youName = youMember ? youMember.name.replace(' (you)', '') : undefined
-  const youInitial = youMember?.initials
+  const you = data.members.find((m) => m.isYou)
 
   return (
     <div>
-      <HomeHeader youName={youName} youInitial={youInitial} />
+      <HomeHeader youName={you?.name} youInitial={you?.initials} />
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 10 }}>
         <CrewIconButton />
         <AnnouncementsIconButton />
