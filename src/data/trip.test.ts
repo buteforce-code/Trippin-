@@ -98,6 +98,15 @@ describe('deleting a trip', () => {
     expect(db.tables.media).toHaveLength(4)
   })
 
+  it('says that photos may be gone when it breaks off after them, and finishes when tried again', async () => {
+    db.failing.add('trips')
+    await expect(trip.deleteTrip(client, 'asha', 'goa')).rejects.toThrow(/can’t reach the server.*photos.*may be gone already/i)
+    expect(db.tables.media.map((m) => m.id)).toEqual(['other'])
+    db.failing.delete('trips')
+    await trip.deleteTrip(client, 'asha', 'goa')
+    expect(db.tables.trips).toEqual([])
+  })
+
   it('counts as done when it had already gone through', async () => {
     db.tables = { ...db.tables, trips: [], members: [], media: [] }
     await trip.deleteTrip(client, 'asha', 'goa')

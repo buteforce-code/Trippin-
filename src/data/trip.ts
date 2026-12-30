@@ -1,6 +1,7 @@
 /** Making, changing and deleting whole trips. */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
+import { errorMessage } from '../lib/errors'
 import { fmt } from '../lib/money'
 import { deleteTripMedia } from './mediaFiles'
 import { addToLog } from './poolWrites'
@@ -12,6 +13,7 @@ type TripRow = Database['public']['Tables']['trips']['Row']
 
 const CHANGE_REFUSAL = 'Only the Route Head or an Assistant can change the trip.'
 const DELETE_REFUSAL = 'Only the Route Head can delete the trip.'
+const HALF_DELETED = 'The photos and videos of this trip may be gone already. Delete it again to finish.'
 
 export function mapTrip(row: Pick<TripRow, 'name' | 'per_head_amount' | 'start_date' | 'end_date'>): TripDetails {
   return { name: row.name, perHeadAmount: row.per_head_amount, startDate: row.start_date, endDate: row.end_date }
@@ -41,9 +43,9 @@ export async function updateTrip(
 /** The trip that an earlier try made, although its answer never arrived. */
 async function madeEarlier(client: Client, userId: string, { names, knownIds }: FailedTries): Promise<string | null> {
   if (names.length === 0) return null
-  const { data, error } = await client.from('trips').select('id').eq('created_by', userId).in('name', names)
+  const { data, error } = await client.from('trips').select('id, name').eq('created_by', userId)
   if (error) throw error
-  return data.find(({ id }) => !knownIds.includes(id))?.id ?? null
+  return data.find(({ id, name }) => names.includes(name) && !knownIds.includes(id))?.id ?? null
 }
 
 /** Resolves to the id of the trip. Tried again after a failure, it finishes the trip that is there instead of making a second. */
@@ -73,6 +75,10 @@ export async function deleteTrip(client: Client, userId: string, tripId: string)
   if (!me) return
   // Asked before anything else, because everyone on a trip may delete its files.
   if (me.role !== 'route_head') throw new Error(DELETE_REFUSAL)
-  await deleteTripMedia(client, tripId)
-  await removeRow(client, 'trips', tripId, DELETE_REFUSAL)
+  try {
+    await deleteTripMedia(client, tripId)
+    await removeRow(client, 'trips', tripId, DELETE_REFUSAL)
+  } catch (cause) {
+    throw new Error(`${errorMessage(cause)} ${HALF_DELETED}`, { cause })
+  }
 }

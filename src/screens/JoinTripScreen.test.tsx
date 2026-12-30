@@ -70,6 +70,16 @@ describe('JoinTripScreen', () => {
     expect(await screen.findByText('Trip home')).toBeInTheDocument()
   })
 
+  it('stays while the list can’t be refreshed, instead of opening another trip', async () => {
+    open(`/join/${GOOD}`)
+    expect(await screen.findByText('Hill Trek')).toBeInTheDocument()
+    repo.joinTrip.mockResolvedValue(HILLS.tripId)
+    repo.listMyTrips.mockRejectedValue({ message: 'TypeError: Failed to fetch', code: '' })
+    fireEvent.click(screen.getByRole('button', { name: /join trip/i }))
+    expect(await screen.findByText(/can’t reach the server/i)).toBeInTheDocument()
+    expect(screen.queryByText('Trip home')).not.toBeInTheDocument()
+  })
+
   it('accepts the whole message, not just the code', async () => {
     open('/join')
     paste(`Join “Hill Trek” on Trippin' 🌴 — https://trippin.example/join/${GOOD.toUpperCase()}`)

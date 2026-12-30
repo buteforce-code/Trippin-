@@ -18,15 +18,16 @@ import styles from './MobileFrame.module.css'
 
 export function MobileFrame() {
   const { theme } = useTheme()
-  const { addSheetOpen, logSheetOpen, recordMemberId, paymentsMemberId, editTarget, undoOffer, dismissUndo } = useUI()
+  const { addSheetOpen, logSheetOpen, recordMemberId, paymentsMemberId, editTarget, undoOffer, dismissUndo, closeAll } = useUI()
   const { canEditMoney, currentTripId } = useTrip()
   const [frame, setFrame] = useState<HTMLElement | null>(null)
   useTripRealtime()
   // Runs here, so that it goes on while other screens of the trip are open.
   const sharing = useLocationSharing()
 
-  // An undo is only on offer while its own trip is on screen, and is gone for good after that.
-  useEffect(() => dismissUndo, [currentTripId, dismissUndo])
+  // What is open belongs to the trip on screen. That can change by itself, when somebody deletes the trip.
+  // An undo is gone for good after that.
+  useEffect(() => closeAll, [currentTripId, closeAll])
   const undoHere = undoOffer?.tripId === currentTripId ? undoOffer : null
 
   return (
@@ -43,7 +44,7 @@ export function MobileFrame() {
           <div className={styles.scroll}>
             <StaleTripNotice />
             <Suspense fallback={null}>
-              <Outlet context={sharing} />
+              <Outlet key={currentTripId} context={sharing} />
             </Suspense>
             <MissingTripNotice />
           </div>

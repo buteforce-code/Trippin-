@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ThemeProvider } from '../../providers/ThemeProvider'
@@ -19,11 +20,13 @@ vi.mock('../../data', () => ({
 function Screen() {
   const { offerUndo } = useUI()
   const { currentTripId, setCurrentTripId } = useTrip()
+  const [draft, setDraft] = useState('')
   return (
     <>
       <h1>{currentTripId}</h1>
       <button onClick={() => offerUndo({ tripId: 'coorg', detail: 'Recorded Ravi’s payment', undo: async () => undefined })}>record in coorg</button>
       <button onClick={() => setCurrentTripId('goa')}>switch trip</button>
+      <input aria-label="Draft" value={draft} onChange={(e) => setDraft(e.target.value)} />
       <Link to="/my-trips">all trips</Link>
     </>
   )
@@ -63,6 +66,16 @@ async function switchToGoa(): Promise<void> {
 }
 
 beforeEach(() => localStorage.clear())
+
+test('nothing that was being typed for one trip ends up in another', async () => {
+  await openCoorg()
+  fireEvent.click(screen.getByRole('button', { name: 'Add expense' }))
+  expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Bus at 6' } })
+  await switchToGoa()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Draft')).toHaveValue('')
+})
 
 test('an undo is not offered on another trip', async () => {
   await recordAPayment()

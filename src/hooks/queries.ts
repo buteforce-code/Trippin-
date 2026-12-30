@@ -64,13 +64,16 @@ export function useMyTrips() {
   })
 }
 
+/** Screens hear of new data a moment after it is in, and the way into a trip is decided by what they know. */
+const screensToKnow = (): Promise<void> => new Promise((done) => notifyManager.schedule(done))
+
 /**
- * Asks for the list of trips again, and waits until the screens have it. They are told a moment
- * after the answer is in, and the way into a trip is decided by what they know.
+ * Asks for the list of trips again, and waits until the screens have it. Fails when it can't be had,
+ * because a trip that is not on the list can't be opened. Both ways onto a trip can be repeated.
  */
 async function relistTrips(qc: QueryClient): Promise<void> {
-  await qc.invalidateQueries({ queryKey: tripKeys.myTrips })
-  await new Promise<void>((done) => notifyManager.schedule(done))
+  await qc.invalidateQueries({ queryKey: tripKeys.myTrips }, { throwOnError: true })
+  await screensToKnow()
 }
 
 const NO_TRIES: FailedTries = { names: [], knownIds: [] }
@@ -88,6 +91,8 @@ export function useCreateTrip() {
       return tripRepository.createTrip(input, failed)
     },
     onSuccess: () => relistTrips(qc),
+    // The trip may be there although no answer came.
+    onError: () => void qc.invalidateQueries({ queryKey: tripKeys.myTrips }),
   })
 }
 
@@ -122,6 +127,7 @@ export function useJoinTrip() {
   return useMutation<string, Error, JoinTripInput>({
     mutationFn: (input) => tripRepository.joinTrip(input),
     onSuccess: () => relistTrips(qc),
+    onError: () => void qc.invalidateQueries({ queryKey: tripKeys.myTrips }),
   })
 }
 
@@ -357,7 +363,8 @@ export function useUpdateMyOnboarding() {
       void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
       // The trip opens only once the list says that they are done, even when it can't be asked for again.
       qc.setQueryData<TripListItem[]>(tripKeys.myTrips, (old) => old?.map((trip) => (trip.id === tripId ? { ...trip, myOnboardingComplete: true } : trip)))
-      return relistTrips(qc)
+      void qc.invalidateQueries({ queryKey: tripKeys.myTrips })
+      return screensToKnow()
     },
   })
 }

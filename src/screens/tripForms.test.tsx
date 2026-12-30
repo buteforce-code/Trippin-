@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,6 +75,22 @@ describe('starting a trip', () => {
     type('Trip name', 'Goa')
     press('Create trip')
     expect(await screen.findByText('Trip home')).toBeInTheDocument()
+  })
+
+  it('stays while the list can’t be refreshed, instead of opening another trip', async () => {
+    repo.createTrip.mockResolvedValue('munnar')
+    open('/create-trip')
+    await screen.findByText('Your trips')
+    type('Trip name', 'Munnar')
+    repo.listMyTrips.mockRejectedValue(OFFLINE)
+    press('Create trip')
+    expect(await screen.findByText(/can’t reach the server/i)).toBeInTheDocument()
+    expect(localStorage.getItem('trippin.currentTripId')).toBe('goa')
+    repo.listMyTrips.mockResolvedValue([GOA, COORG, { ...GOA, id: 'munnar' }])
+    press('Create trip')
+    expect(await screen.findByText('Trip home')).toBeInTheDocument()
+    expect(repo.createTrip.mock.calls[1][1]).toEqual({ names: ['Munnar'], knownIds: ['goa', 'coorg'] })
+    expect(localStorage.getItem('trippin.currentTripId')).toBe('munnar')
   })
 
   it('tells the second try about the first one, whose answer got lost', async () => {
@@ -170,19 +186,12 @@ describe('your own details', () => {
     expect(await screen.findByText('Trip home')).toBeInTheDocument()
   })
 
-  it('lets a newcomer in once the list says that they are done', async () => {
-    let refreshed = () => {}
+  it('lets a newcomer in the first time they say who they are', async () => {
     repo.listMyTrips.mockResolvedValueOnce([{ ...GOA, myOnboardingComplete: false }])
     repo.listMembers.mockResolvedValue([{ ...me, nickname: null, fullName: null }])
-    repo.updateMyOnboarding.mockImplementation(async () => {
-      repo.listMyTrips.mockImplementation(() => new Promise((resolve) => { refreshed = () => resolve([GOA]) }))
-    })
     open('/home')
     fireEvent.change(await screen.findByLabelText(/nickname/i), { target: { value: ' Asha ' } })
     press('Enter the trip')
-    expect(await screen.findByRole('button', { name: 'Saving…' })).toBeInTheDocument()
-    await waitFor(() => expect(repo.listMyTrips).toHaveBeenCalledTimes(2))
-    await act(async () => refreshed())
     expect(await screen.findByText('Trip home')).toBeInTheDocument()
     expect(repo.updateMyOnboarding).toHaveBeenCalledWith({ tripId: 'goa', nickname: 'Asha', fullName: null, priorContributionNote: null })
   })

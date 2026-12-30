@@ -27,6 +27,8 @@ interface UIContextValue {
   closeEditSheet: () => void
   offerUndo: (offer: UndoOffer) => void
   dismissUndo: () => void
+  /** For leaving a trip: closes every sheet and withdraws the undo. */
+  closeAll: () => void
 }
 
 const UIContext = createContext<UIContextValue | null>(null)
@@ -53,6 +55,14 @@ export function UIProvider({ children }: { children: ReactNode }) {
       closeEditSheet: () => setEditTarget(null),
       offerUndo: (offer: UndoOffer) => setUndoOffer((prev) => ({ ...offer, key: (prev?.key ?? 0) + 1 })),
       dismissUndo: () => setUndoOffer(null),
+      closeAll: () => {
+        setAddSheetOpen(false)
+        setLogSheetOpen(false)
+        setRecordMemberId(null)
+        setPaymentsMemberId(null)
+        setEditTarget(null)
+        setUndoOffer(null)
+      },
     }),
     [],
   )
