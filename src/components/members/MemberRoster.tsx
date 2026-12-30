@@ -1,9 +1,7 @@
-import { useMembers, useSetMemberRole } from '../../hooks/queries'
-import { useRemoveMember } from '../../hooks/useCrew'
+import { useMembers, useRemoveMember, useSetMemberRole, useTripSnapshot } from '../../hooks/queries'
 import { useTrip } from '../../providers/TripProvider'
 import { useAuth } from '../../providers/AuthProvider'
 import { MUTED_TEXT } from '../ui/a11y'
-import type { MemberRole } from '../../data/types'
 import { MemberRosterRow } from './MemberRosterRow'
 
 interface MemberRosterProps {
@@ -19,6 +17,7 @@ export function MemberRoster({ tripId }: MemberRosterProps) {
   const { session } = useAuth()
   const myUserId = session?.user.id ?? null
   const { data: members, isLoading } = useMembers(tripId)
+  const { data: snapshot } = useTripSnapshot()
   const setRole = useSetMemberRole(tripId)
   const removeMember = useRemoveMember(tripId)
 
@@ -31,14 +30,6 @@ export function MemberRoster({ tripId }: MemberRosterProps) {
   // always keep an owner.
   const routeHeadCount = roster.filter((m) => m.role === 'route_head').length
 
-  const onSetRole = (memberId: string, role: MemberRole) => {
-    setRole.mutate({ memberId, role })
-  }
-
-  const onRemove = (memberId: string) => {
-    removeMember.mutate({ memberId })
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {roster.length === 0 ? (
@@ -48,14 +39,20 @@ export function MemberRoster({ tripId }: MemberRosterProps) {
           <MemberRosterRow
             key={m.id}
             member={m}
+            paid={snapshot?.members.find((s) => s.id === m.id)?.paid ?? 0}
             isSelf={myUserId != null && m.userId === myUserId}
             canManage={isRouteHead}
             isLastRouteHead={routeHeadCount <= 1}
-            busy={setRole.isPending}
-            onSetRole={onSetRole}
-            canRemove={isRouteHead}
-            removing={removeMember.isPending}
-            onRemove={onRemove}
+            isBusy={setRole.isPending || removeMember.isPending}
+            error={[setRole, removeMember].find((change) => change.variables?.memberId === m.id)?.error}
+            onSetRole={(role) => {
+              removeMember.reset()
+              setRole.mutate({ memberId: m.id, role })
+            }}
+            onRemove={() => {
+              setRole.reset()
+              removeMember.mutate({ memberId: m.id })
+            }}
           />
         ))
       )}

@@ -3,34 +3,44 @@
  *
  * Each one adds a line to the activity log and returns its own undo. The log is
  * append-only, so an undo is logged as well rather than erased.
+ *
+ * A row is only changed or removed while it still holds what the user saw, so
+ * nobody's later correction gets overwritten.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
 import { CATS } from '../lib/catalog'
 import { fmt } from '../lib/money'
 import { shortLabelFromISO } from '../lib/time'
-import type { NewExpenseInput, NewPaymentInput, PoolWrite, UpdateExpenseInput, UpdatePaymentInput } from './types'
+import type { Expense, ExpenseInput, NewExpenseInput, NewPaymentInput, Payment, PoolWrite, UpdateExpenseInput, UpdatePaymentInput } from './types'
 
 type Tables = Database['public']['Tables']
 type Client = SupabaseClient<Database>
 type PoolTable = 'contributions' | 'expenses'
+type Values = Record<string, string | number | null>
 
 export interface WriteContext {
   tripId: string
   userId: string | null
   actorName: string
-  perHeadFee: number
-  /** Members in display order, with what each had paid when the trip was last loaded. */
-  members: { id: string; name: string; paid: number }[]
+  members: { id: string; name: string }[]
 }
 
 // ── Rows ───────────────────────────────────────────────────────────────────
 
-/** Row-level security hides a refused change as "0 rows", which must not look like success. */
-function changed<T>({ data, error }: { data: T | null; error: unknown }): T {
-  if (error) throw error
-  if (!data) throw new Error('Nothing changed. It may already be removed, or you can no longer edit this trip’s money.')
-  return data
+interface RowRef {
+  table: PoolTable
+  id: string
+  tripId: string
+}
+
+/** Row-level security hides a refused change as "0 rows", exactly like a row that has moved on. */
+const STALE = 'Someone has changed or removed this since, or you can no longer edit this trip’s money.'
+
+/** Filters for one row, as long as it still holds these values. Blank ones are not compared. */
+function holding({ id, tripId }: RowRef, values: Values): Record<string, unknown> {
+  const filled = Object.entries(values).filter(([, value]) => value !== null && value !== '')
+  return { ...Object.fromEntries(filled), id, trip_id: tripId }
 }
 
 /** Adds the row, or rewrites it when that id is already there. */
@@ -39,16 +49,38 @@ async function put<T extends PoolTable>(client: Client, table: T, row: Tables[T]
   if (error) throw error
 }
 
-async function read<T extends PoolTable>(client: Client, table: T, tripId: string, id: string): Promise<Tables[T]['Row']> {
-  return changed(await client.from(table as PoolTable).select('*').eq('id', id).eq('trip_id', tripId).maybeSingle())
+/**
+ * Changes a row from one set of values to another. It may already hold the new ones:
+ * an earlier try can go through and only its reply get lost.
+ */
+async function swap(client: Client, ref: RowRef, from: Values, to: Values): Promise<void> {
+  const write = await client.from(ref.table).update(to as never).match(holding(ref, from)).select('id').maybeSingle()
+  if (write.data) return
+  const now = await client.from(ref.table).select('id').match(holding(ref, to)).retry(false).maybeSingle()
+  if (!now.data) throw write.error ?? now.error ?? new Error(STALE)
 }
 
-async function patch<T extends PoolTable>(client: Client, table: T, tripId: string, id: string, values: Tables[T]['Update']): Promise<void> {
-  changed(await client.from(table as PoolTable).update(values as never).eq('id', id).eq('trip_id', tripId).select('id').maybeSingle())
+/** Removes a row that still holds `seen` and returns it, or `copy` when an earlier try already removed it. */
+async function take<T extends PoolTable>(
+  client: Client,
+  table: T,
+  copy: Tables[T]['Insert'] & { id: string; trip_id: string },
+  seen: Values,
+): Promise<Tables[T]['Insert']> {
+  const ref: RowRef = { table, id: copy.id, tripId: copy.trip_id }
+  const write = await client.from(ref.table).delete().match(holding(ref, seen)).select('*').maybeSingle()
+  if (write.data) return write.data
+  if (await isGone(client, ref)) return copy
+  throw write.error ?? new Error(STALE)
 }
 
-async function take<T extends PoolTable>(client: Client, table: T, tripId: string, id: string): Promise<Tables[T]['Row']> {
-  return changed(await client.from(table as PoolTable).delete().eq('id', id).eq('trip_id', tripId).select('*').maybeSingle())
+/** Someone taken off the trip cannot see its rows either, so check that the trip itself is still visible. */
+async function isGone(client: Client, { table, id, tripId }: RowRef): Promise<boolean> {
+  const [row, trip] = await Promise.all([
+    client.from(table).select('id').eq('id', id).retry(false).maybeSingle(),
+    client.from('trips').select('id').eq('id', tripId).retry(false).maybeSingle(),
+  ])
+  return !row.error && !row.data && Boolean(trip.data)
 }
 
 // ── Activity log ───────────────────────────────────────────────────────────
@@ -90,35 +122,35 @@ function nameOf(ctx: WriteContext, memberId: string): string {
   return ctx.members.find((m) => m.id === memberId)?.name ?? 'a former member'
 }
 
-function paymentLine(ctx: WriteContext, memberId: string, amount: number): string {
-  const paid = ctx.members.find((m) => m.id === memberId)?.paid ?? 0
-  const owed = Math.max(0, ctx.perHeadFee - paid)
-  const name = nameOf(ctx, memberId)
+function paymentLine(name: string, { amount, owed }: NewPaymentInput): string {
   if (owed === 0) return `Added ${name}’s extra ${fmt(amount)} into the pool`
   return `Recorded ${name}’s payment · ${fmt(amount)}${amount > owed ? ' (incl. extra)' : ''}`
 }
 
-export async function recordPayment(client: Client, ctx: WriteContext, { id, memberId, amount }: NewPaymentInput): Promise<PoolWrite> {
-  await put(client, 'contributions', { id, trip_id: ctx.tripId, member_id: memberId, amount, recorded_by: ctx.userId })
-  return finish(client, ctx, 'payment', paymentLine(ctx, memberId, amount), () => take(client, 'contributions', ctx.tripId, id))
+export async function recordPayment(client: Client, ctx: WriteContext, input: NewPaymentInput): Promise<PoolWrite> {
+  const { id, memberId, amount } = input
+  const row = { id, trip_id: ctx.tripId, member_id: memberId, amount, recorded_by: ctx.userId }
+  await put(client, 'contributions', row)
+  return finish(client, ctx, 'payment', paymentLine(nameOf(ctx, memberId), input), () => take(client, 'contributions', row, { amount }))
 }
 
-export async function updatePayment(client: Client, ctx: WriteContext, { id, amount }: UpdatePaymentInput): Promise<PoolWrite> {
-  const before = await read(client, 'contributions', ctx.tripId, id)
-  await patch(client, 'contributions', ctx.tripId, id, { amount })
-  const detail = `Changed ${nameOf(ctx, before.member_id)}’s payment · ${fmt(before.amount)} → ${fmt(amount)}`
-  return finish(client, ctx, 'edit', detail, () => patch(client, 'contributions', ctx.tripId, id, { amount: before.amount }))
+export async function updatePayment(client: Client, ctx: WriteContext, { payment, amount }: UpdatePaymentInput): Promise<PoolWrite> {
+  const ref: RowRef = { table: 'contributions', id: payment.id, tripId: ctx.tripId }
+  const before = { amount: payment.amount }
+  await swap(client, ref, before, { amount })
+  const detail = `Changed ${nameOf(ctx, payment.memberId)}’s payment · ${fmt(payment.amount)} → ${fmt(amount)}`
+  return finish(client, ctx, 'edit', detail, () => swap(client, ref, { amount }, before))
 }
 
-export async function deletePayment(client: Client, ctx: WriteContext, id: string): Promise<PoolWrite> {
-  const row = await take(client, 'contributions', ctx.tripId, id)
-  const detail = `Removed ${nameOf(ctx, row.member_id)}’s payment · ${fmt(row.amount)}`
-  return finish(client, ctx, 'edit', detail, () => put(client, 'contributions', row))
+export async function deletePayment(client: Client, ctx: WriteContext, { id, memberId, amount, createdAt }: Payment): Promise<PoolWrite> {
+  const copy = { id, trip_id: ctx.tripId, member_id: memberId, amount, recorded_by: ctx.userId, created_at: createdAt }
+  const row = await take(client, 'contributions', copy, { amount })
+  return finish(client, ctx, 'edit', `Removed ${nameOf(ctx, memberId)}’s payment · ${fmt(amount)}`, () => put(client, 'contributions', row))
 }
 
 // ── Expenses out ───────────────────────────────────────────────────────────
 
-function expenseColumns({ amount, title, cat, payer, spentOn }: NewExpenseInput) {
+function expenseColumns({ amount, title, cat, payer, spentOn }: ExpenseInput) {
   return {
     title: title.trim() || `${CATS[cat].label} expense`,
     category: cat,
@@ -129,28 +161,34 @@ function expenseColumns({ amount, title, cat, payer, spentOn }: NewExpenseInput)
   }
 }
 
+/** An expense as it was on screen, in the table's own columns. */
+function columnsOf({ title, cat, amount, payer, spentOn, date }: Expense) {
+  return { title, category: cat, amount, paid_by: payer || null, spent_on: spentOn, date_label: date || null }
+}
+
 export async function addExpense(client: Client, ctx: WriteContext, input: NewExpenseInput): Promise<PoolWrite> {
   const columns = expenseColumns(input)
-  await put(client, 'expenses', { ...columns, id: input.id, trip_id: ctx.tripId, created_by: ctx.userId })
+  const row = { ...columns, id: input.id, trip_id: ctx.tripId, created_by: ctx.userId }
+  await put(client, 'expenses', row)
   const paidBy = input.payer && input.payer !== ctx.actorName ? ` · paid by ${input.payer}` : ''
   const detail = `Added ${columns.title} · ${fmt(input.amount)}${paidBy}`
-  return finish(client, ctx, 'expense', detail, () => take(client, 'expenses', ctx.tripId, input.id))
+  return finish(client, ctx, 'expense', detail, () => take(client, 'expenses', row, columns))
 }
 
-export async function updateExpense(client: Client, ctx: WriteContext, input: UpdateExpenseInput): Promise<PoolWrite> {
-  const { title, category, amount, paid_by, spent_on, date_label } = await read(client, 'expenses', ctx.tripId, input.id)
-  const columns = expenseColumns(input)
-  await patch(client, 'expenses', ctx.tripId, input.id, columns)
+export async function updateExpense(client: Client, ctx: WriteContext, { expense, ...input }: UpdateExpenseInput): Promise<PoolWrite> {
+  const ref: RowRef = { table: 'expenses', id: expense.id, tripId: ctx.tripId }
+  const before = columnsOf(expense)
+  const after = expenseColumns(input)
+  await swap(client, ref, before, after)
 
-  const money = amount === columns.amount ? fmt(amount) : `${fmt(amount)} → ${fmt(columns.amount)}`
-  const paidBy = (paid_by ?? '') === columns.paid_by ? '' : ` · paid by ${columns.paid_by}`
-  const before = { title, category, amount, paid_by, spent_on, date_label }
-  return finish(client, ctx, 'edit', `Edited ${columns.title} · ${money}${paidBy}`, () =>
-    patch(client, 'expenses', ctx.tripId, input.id, before),
-  )
+  const money = before.amount === after.amount ? fmt(after.amount) : `${fmt(before.amount)} → ${fmt(after.amount)}`
+  const paidBy = expense.payer === after.paid_by ? '' : ` · paid by ${after.paid_by}`
+  return finish(client, ctx, 'edit', `Edited ${after.title} · ${money}${paidBy}`, () => swap(client, ref, after, before))
 }
 
-export async function deleteExpense(client: Client, ctx: WriteContext, id: string): Promise<PoolWrite> {
-  const row = await take(client, 'expenses', ctx.tripId, id)
-  return finish(client, ctx, 'edit', `Removed ${row.title} · ${fmt(row.amount)}`, () => put(client, 'expenses', row))
+export async function deleteExpense(client: Client, ctx: WriteContext, expense: Expense): Promise<PoolWrite> {
+  const columns = columnsOf(expense)
+  const copy = { ...columns, id: expense.id, trip_id: ctx.tripId, created_by: ctx.userId, created_at: expense.createdAt }
+  const row = await take(client, 'expenses', copy, columns)
+  return finish(client, ctx, 'edit', `Removed ${expense.title} · ${fmt(expense.amount)}`, () => put(client, 'expenses', row))
 }

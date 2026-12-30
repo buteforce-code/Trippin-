@@ -24,6 +24,7 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
   const remove = useDeletePayment()
   const [mode, setMode] = useState<Mode>('view')
   const [text, setText] = useState('')
+  const [opened, setOpened] = useState(payment)
 
   const amount = parseAmount(text)
   const isBusy = update.isPending || remove.isPending
@@ -33,9 +34,17 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
     update.reset()
     remove.reset()
     setText(String(payment.amount))
+    setOpened(payment)
     setMode(next)
   }
   const done = { onSuccess: () => setMode('view') }
+
+  const handleSave = () => {
+    // When the reply to a first try gets lost, the list can already show the new amount.
+    // The log and the undo still need the one from before.
+    const isAlreadySaved = payment.amount === amount
+    update.mutate({ payment: isAlreadySaved ? opened : payment, amount }, done)
+  }
 
   return (
     <li style={{ background: 'var(--bg)', borderRadius: 16, padding: '12px 14px' }}>
@@ -68,7 +77,7 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
             </button>
             <button
               type="button"
-              onClick={() => update.mutate({ id: payment.id, amount }, done)}
+              onClick={handleSave}
               disabled={!amount || isBusy}
               className={`pressable ${focus.ring}`}
               style={{ ...DANGER_BUTTON, background: 'var(--primary-d)', opacity: !amount || isBusy ? 0.6 : 1 }}
@@ -88,7 +97,7 @@ export function PaymentItem({ payment, canEdit }: PaymentItemProps) {
             </button>
             <button
               type="button"
-              onClick={() => remove.mutate(payment.id, done)}
+              onClick={() => remove.mutate(payment, done)}
               disabled={isBusy}
               className={`pressable ${focus.ring}`}
               style={{ ...DANGER_BUTTON, opacity: isBusy ? 0.6 : 1 }}

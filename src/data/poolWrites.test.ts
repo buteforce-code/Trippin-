@@ -1,32 +1,42 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Database } from '../lib/database.types'
+import { shortLabelFromISO } from '../lib/time'
 import * as pool from './poolWrites'
+import type { Expense, Payment } from './types'
 
 type Row = Record<string, unknown>
-type Filter = [string, unknown]
+
+const OFFLINE = { message: 'TypeError: Failed to fetch', code: '' }
 
 /** The few PostgREST calls the pool writes use, over in-memory tables. */
 class FakeSupabase {
-  tables: Record<string, Row[]> = { contributions: [], expenses: [], activity_log: [] }
+  tables: Record<string, Row[]> = { trips: [{ id: 'trip' }], contributions: [], expenses: [], activity_log: [] }
   /** Tables whose existing rows the caller may see but not change, as row-level security reports it. */
   locked = new Set<string>()
   failing = new Set<string>()
+  /** This many of the next requests do their work, but their answers never arrive. */
+  lostReplies = 0
 
   from(table: string) {
-    const filters: Filter[] = []
-    const matches = (row: Row) => filters.every(([k, v]) => row[k] === v)
+    let filters: Row = {}
+    const matches = (row: Row) => Object.entries(filters).every(([k, v]) => row[k] === v)
     let run = (): Row[] => this.tables[table].filter(matches)
     const result = () => {
-      if (this.failing.has(table)) return { data: null, error: { message: 'TypeError: Failed to fetch', code: '' } }
-      return { data: run(), error: null }
+      if (this.failing.has(table)) return { data: null, error: OFFLINE }
+      const data = run()
+      if (this.lostReplies === 0) return { data, error: null }
+      this.lostReplies -= 1
+      return { data: null, error: OFFLINE }
     }
     const query = {
       select: () => query,
-      eq: (k: string, v: unknown) => {
-        filters.push([k, v])
+      retry: () => query,
+      match: (values: Row) => {
+        filters = { ...filters, ...values }
         return query
       },
+      eq: (k: string, v: unknown) => query.match({ [k]: v }),
       upsert: (row: Row) => {
         run = () => {
           const old = this.tables[table].find((r) => r.id === row.id)
@@ -46,8 +56,9 @@ class FakeSupabase {
       update: (patch: Row) => {
         run = () => {
           if (this.locked.has(table)) return []
-          this.tables[table] = this.tables[table].map((r) => (matches(r) ? { ...r, ...patch } : r))
-          return this.tables[table].filter(matches)
+          const hit = this.tables[table].filter(matches)
+          this.tables[table] = this.tables[table].map((r) => (hit.includes(r) ? { ...r, ...patch } : r))
+          return hit
         }
         return query
       },
@@ -55,7 +66,7 @@ class FakeSupabase {
         run = () => {
           if (this.locked.has(table)) return []
           const gone = this.tables[table].filter(matches)
-          this.tables[table] = this.tables[table].filter((r) => !matches(r))
+          this.tables[table] = this.tables[table].filter((r) => !gone.includes(r))
           return gone
         }
         return query
@@ -74,16 +85,24 @@ const CTX: pool.WriteContext = {
   tripId: 'trip',
   userId: 'user',
   actorName: 'Asha',
-  perHeadFee: 5000,
   members: [
-    { id: 'asha', name: 'Asha', paid: 5000 },
-    { id: 'ravi', name: 'Ravi', paid: 0 },
+    { id: 'asha', name: 'Asha' },
+    { id: 'ravi', name: 'Ravi' },
   ],
 }
+const NEW_PAYMENT = { id: 'p1', memberId: 'ravi', amount: 5000, owed: 5000 }
+/** The same payment as the app lists it. */
+const PAYMENT: Payment = { id: 'p1', memberId: 'ravi', amount: 5000, recordedBy: 'Asha', createdAt: '2026-06-24T10:00:00Z' }
+
+const NEW_DINNER = { id: 'e1', amount: 500, title: 'Dinner', cat: 'food', payer: 'Ravi', spentOn: '2026-06-24' } as const
+const DINNER: Expense = { ...NEW_DINNER, date: shortLabelFromISO('2026-06-24'), createdAt: '2026-06-24T10:00:00Z' }
+
+const REFUSED = /changed or removed this since/i
 
 let db: FakeSupabase
 let client: SupabaseClient<Database>
 const lines = () => db.tables.activity_log.map((l) => l.detail)
+const amounts = (table: 'contributions' | 'expenses') => db.tables[table].map((r) => r.amount)
 
 beforeEach(() => {
   db = new FakeSupabase()
@@ -91,10 +110,8 @@ beforeEach(() => {
 })
 
 describe('a payment recorded by mistake', () => {
-  const wrong = { id: 'p1', memberId: 'ravi', amount: 5000 }
-
   it('can be undone straight away', async () => {
-    const write = await pool.recordPayment(client, CTX, wrong)
+    const write = await pool.recordPayment(client, CTX, NEW_PAYMENT)
     expect(db.tables.contributions).toHaveLength(1)
 
     await write.undo()
@@ -104,10 +121,10 @@ describe('a payment recorded by mistake', () => {
   })
 
   it('can be removed later, and put back exactly as it was', async () => {
-    await pool.recordPayment(client, CTX, wrong)
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
     const [original] = db.tables.contributions
 
-    const removal = await pool.deletePayment(client, CTX, 'p1')
+    const removal = await pool.deletePayment(client, CTX, PAYMENT)
     expect(db.tables.contributions).toHaveLength(0)
     expect(removal.detail).toBe('Removed Ravi’s payment · ₹5,000')
 
@@ -116,76 +133,154 @@ describe('a payment recorded by mistake', () => {
   })
 
   it('can be corrected, and the correction undone', async () => {
-    await pool.recordPayment(client, CTX, wrong)
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
 
-    const change = await pool.updatePayment(client, CTX, { id: 'p1', amount: 3500 })
-    expect(db.tables.contributions[0].amount).toBe(3500)
+    const change = await pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 3500 })
+    expect(amounts('contributions')).toEqual([3500])
     expect(change.detail).toBe('Changed Ravi’s payment · ₹5,000 → ₹3,500')
 
     await change.undo()
-    expect(db.tables.contributions[0].amount).toBe(5000)
+    expect(amounts('contributions')).toEqual([5000])
   })
 })
 
-describe('saving twice after a dropped connection', () => {
-  it('leaves one payment, with the latest amount', async () => {
-    await pool.recordPayment(client, CTX, { id: 'p1', memberId: 'ravi', amount: 5000 })
-    await pool.recordPayment(client, CTX, { id: 'p1', memberId: 'ravi', amount: 4000 })
-    expect(db.tables.contributions.map((c) => c.amount)).toEqual([4000])
+describe('when someone else has changed the row in the meantime', () => {
+  const changeElsewhere = (table: string, patch: Row) => {
+    db.tables[table] = db.tables[table].map((r) => ({ ...r, ...patch }))
+  }
+
+  it('undoing the recording leaves their correction alone', async () => {
+    const write = await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    changeElsewhere('contributions', { amount: 3000 })
+    await expect(write.undo()).rejects.toThrow(REFUSED)
+    expect(amounts('contributions')).toEqual([3000])
+  })
+
+  it('undoing a correction leaves theirs alone', async () => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    const change = await pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 4000 })
+    changeElsewhere('contributions', { amount: 2000 })
+    await expect(change.undo()).rejects.toThrow(REFUSED)
+    expect(amounts('contributions')).toEqual([2000])
+  })
+
+  it('a correction or removal made from an old screen is refused', async () => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    changeElsewhere('contributions', { amount: 3000 })
+    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 4000 })).rejects.toThrow(REFUSED)
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REFUSED)
+    expect(amounts('contributions')).toEqual([3000])
+    expect(lines()).toHaveLength(1)
+  })
+
+  it('an expense keeps their edit too', async () => {
+    await pool.addExpense(client, CTX, NEW_DINNER)
+    changeElsewhere('expenses', { paid_by: 'Meera' })
+    await expect(pool.updateExpense(client, CTX, { ...NEW_DINNER, expense: DINNER, amount: 650 })).rejects.toThrow(REFUSED)
+    await expect(pool.deleteExpense(client, CTX, DINNER)).rejects.toThrow(REFUSED)
+    expect(db.tables.expenses[0]).toMatchObject({ amount: 500, paid_by: 'Meera' })
+  })
+})
+
+describe('when a change goes through but its reply is lost', () => {
+  it('saving the payment again leaves one payment, with the latest amount', async () => {
+    db.lostReplies = 1
+    await expect(pool.recordPayment(client, CTX, NEW_PAYMENT)).rejects.toMatchObject(OFFLINE)
+    await pool.recordPayment(client, CTX, { ...NEW_PAYMENT, amount: 4000 })
+    expect(amounts('contributions')).toEqual([4000])
+  })
+
+  it.each([
+    ['at once', 1],
+    ['on the next try', 2],
+  ])('a correction is noticed %s, and logged from the old amount', async (_when, lostReplies) => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    const correct = () => pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 3500 })
+
+    db.lostReplies = lostReplies
+    const change = await correct().catch(correct)
+
+    expect(change.detail).toBe('Changed Ravi’s payment · ₹5,000 → ₹3,500')
+    await change.undo()
+    expect(amounts('contributions')).toEqual([5000])
+  })
+
+  it.each([
+    ['at once', 1],
+    ['on the next try', 3],
+  ])('a removal is noticed %s, logged, and can still be undone', async (_when, lostReplies) => {
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
+    const [original] = db.tables.contributions
+    const remove = () => pool.deletePayment(client, CTX, PAYMENT)
+
+    db.lostReplies = lostReplies
+    const removal = await remove().catch(remove)
+
+    expect(lines()).toContain('Removed Ravi’s payment · ₹5,000')
+    await removal.undo()
+    expect(db.tables.contributions).toEqual([original])
+  })
+
+  it('a removed expense comes back with everything the app showed', async () => {
+    await pool.addExpense(client, CTX, NEW_DINNER)
+    const [original] = db.tables.expenses
+
+    db.lostReplies = 1
+    const removal = await pool.deleteExpense(client, CTX, DINNER)
+    await removal.undo()
+    expect(db.tables.expenses).toEqual([original])
   })
 })
 
 describe('writes the database refuses', () => {
   beforeEach(async () => {
-    await pool.recordPayment(client, CTX, { id: 'p1', memberId: 'ravi', amount: 5000 })
+    await pool.recordPayment(client, CTX, NEW_PAYMENT)
   })
 
   it('are reported when row-level security silently changes nothing', async () => {
     db.locked.add('contributions')
-    await expect(pool.deletePayment(client, CTX, 'p1')).rejects.toThrow(/nothing changed/i)
-    await expect(pool.updatePayment(client, CTX, { id: 'p1', amount: 1 })).rejects.toThrow(/nothing changed/i)
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REFUSED)
+    await expect(pool.updatePayment(client, CTX, { payment: PAYMENT, amount: 1 })).rejects.toThrow(REFUSED)
     expect(lines()).toHaveLength(1)
   })
 
-  it('are reported when someone else already removed the payment', async () => {
-    await pool.deletePayment(client, CTX, 'p1')
-    await expect(pool.deletePayment(client, CTX, 'p1')).rejects.toThrow(/nothing changed/i)
+  it('are reported to someone who was taken off the trip and can no longer see it', async () => {
+    db.tables = { ...db.tables, trips: [], contributions: [] }
+    await expect(pool.deletePayment(client, CTX, PAYMENT)).rejects.toThrow(REFUSED)
   })
 
   it('never touch a payment from another trip', async () => {
-    await expect(pool.deletePayment(client, { ...CTX, tripId: 'other' }, 'p1')).rejects.toThrow(/nothing changed/i)
+    await expect(pool.deletePayment(client, { ...CTX, tripId: 'other' }, PAYMENT)).rejects.toThrow(REFUSED)
     expect(db.tables.contributions).toHaveLength(1)
   })
 })
 
 it('does not call a saved payment a failure when only the log line is lost', async () => {
   db.failing.add('activity_log')
-  const write = await pool.recordPayment(client, CTX, { id: 'p1', memberId: 'ravi', amount: 5000 })
+  const write = await pool.recordPayment(client, CTX, NEW_PAYMENT)
   expect(db.tables.contributions).toHaveLength(1)
   expect(write.detail).toMatch(/saved, but missing from the activity log/i)
 })
 
 it('says when a payment is extra money', async () => {
-  const extra = await pool.recordPayment(client, CTX, { id: 'p1', memberId: 'asha', amount: 500 })
+  const extra = await pool.recordPayment(client, CTX, { id: 'p1', memberId: 'asha', amount: 500, owed: 0 })
   expect(extra.detail).toBe('Added Asha’s extra ₹500 into the pool')
-  const over = await pool.recordPayment(client, CTX, { id: 'p2', memberId: 'ravi', amount: 6000 })
+  const over = await pool.recordPayment(client, CTX, { id: 'p2', memberId: 'ravi', amount: 6000, owed: 5000 })
   expect(over.detail).toBe('Recorded Ravi’s payment · ₹6,000 (incl. extra)')
 })
 
 describe('expenses', () => {
-  const dinner = { id: 'e1', amount: 500, title: 'Dinner', cat: 'food', payer: 'Ravi', spentOn: '2026-06-24' } as const
-
   it('keep who paid', async () => {
-    const write = await pool.addExpense(client, CTX, dinner)
+    const write = await pool.addExpense(client, CTX, NEW_DINNER)
     expect(db.tables.expenses[0]).toMatchObject({ paid_by: 'Ravi', spent_on: '2026-06-24', amount: 500 })
     expect(write.detail).toBe('Added Dinner · ₹500 · paid by Ravi')
   })
 
   it('can have the wrong payer corrected, and that undone', async () => {
-    await pool.addExpense(client, CTX, dinner)
+    await pool.addExpense(client, CTX, NEW_DINNER)
     const [original] = db.tables.expenses
 
-    const change = await pool.updateExpense(client, CTX, { ...dinner, payer: 'Asha', amount: 650 })
+    const change = await pool.updateExpense(client, CTX, { ...NEW_DINNER, expense: DINNER, payer: 'Asha', amount: 650 })
     expect(db.tables.expenses[0]).toMatchObject({ paid_by: 'Asha', amount: 650 })
     expect(change.detail).toBe('Edited Dinner · ₹500 → ₹650 · paid by Asha')
 
@@ -193,11 +288,22 @@ describe('expenses', () => {
     expect(db.tables.expenses).toEqual([original])
   })
 
+  it('from before payers and dates were kept can still be edited', async () => {
+    db.tables.expenses = [{ id: 'e1', trip_id: 'trip', title: 'Dinner', category: 'food', amount: 500, paid_by: '', spent_on: null, date_label: null }]
+    const old: Expense = { ...DINNER, payer: '', spentOn: null, date: '' }
+
+    const change = await pool.updateExpense(client, CTX, { ...NEW_DINNER, expense: old })
+    expect(db.tables.expenses[0]).toMatchObject({ paid_by: 'Ravi', spent_on: '2026-06-24' })
+
+    await change.undo()
+    expect(db.tables.expenses[0]).toMatchObject({ paid_by: null, spent_on: null })
+  })
+
   it('can be deleted and brought back unchanged', async () => {
-    await pool.addExpense(client, CTX, dinner)
+    await pool.addExpense(client, CTX, NEW_DINNER)
     const [original] = db.tables.expenses
 
-    const removal = await pool.deleteExpense(client, CTX, 'e1')
+    const removal = await pool.deleteExpense(client, CTX, DINNER)
     expect(db.tables.expenses).toHaveLength(0)
 
     await removal.undo()
@@ -205,7 +311,7 @@ describe('expenses', () => {
   })
 
   it('fall back to the category when the title is blank', async () => {
-    await pool.addExpense(client, CTX, { ...dinner, title: '  ' })
+    await pool.addExpense(client, CTX, { ...NEW_DINNER, title: '  ' })
     expect(db.tables.expenses[0].title).toBe('Food expense')
   })
 })

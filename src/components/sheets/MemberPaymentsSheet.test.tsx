@@ -31,7 +31,7 @@ vi.mock('../../data', () => ({
         members: [{ id: 'ravi', isYou: false, name: 'Ravi', initials: 'R', color: '#12C2C2', paid, splits: payments.length }],
       }
     },
-    deletePayment: async (_tripId: string, id: string) => {
+    deletePayment: async (_tripId: string, { id }: Payment) => {
       if (pool.refuse) throw pool.refuse
       const before = pool.payments
       pool.payments = (before as Payment[]).filter((p) => p.id !== id)
@@ -46,10 +46,11 @@ vi.mock('../../data', () => ({
 }))
 
 function Harness() {
-  const { undoOffer, dismissUndo } = useUI()
+  const { undoOffer, dismissUndo, paymentsMemberId, openPaymentsSheet } = useUI()
   return (
     <>
-      <MemberPaymentsSheet memberId="ravi" />
+      <button onClick={() => openPaymentsSheet('ravi')}>Ravi</button>
+      {paymentsMemberId && <MemberPaymentsSheet memberId={paymentsMemberId} />}
       {undoOffer && <UndoToast key={undoOffer.key} write={undoOffer} onClose={dismissUndo} />}
     </>
   )
@@ -67,6 +68,7 @@ async function openRavi(role: MemberRole): Promise<HTMLElement> {
       </TripProvider>
     </QueryClientProvider>,
   )
+  fireEvent.click(screen.getByText('Ravi'))
   return screen.findByRole('dialog', { name: 'Ravi’s payments' })
 }
 
@@ -101,6 +103,17 @@ test('a refused removal says why and leaves the payment where it was', async () 
   expect(await within(sheet).findByRole('alert')).toHaveTextContent(/allowed|permission/i)
   expect(within(sheet).getByText(/fully paid/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+})
+
+test('Escape still closes the sheet after a button in it was tapped', async () => {
+  const sheet = await openRavi('route_head')
+  const editButton = within(sheet).getByRole('button', { name: 'Edit the ₹5,000 payment' })
+  editButton.focus()
+  fireEvent.click(editButton)
+
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+  expect(sheet).not.toBeInTheDocument()
 })
 
 test('a plain member sees the payments but cannot change them', async () => {

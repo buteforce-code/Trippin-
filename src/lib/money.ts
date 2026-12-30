@@ -11,9 +11,10 @@ export function fmt(n: number): string {
   return '₹' + Math.round(n).toLocaleString('en-IN')
 }
 
-/** Whole rupees from what someone typed ("1,500", "₹500.50"). 0 when there is no usable number. */
+/** Whole rupees from what someone typed ("1,500", "Rs. 500.50"). 0 when there is no usable number. */
 export function parseAmount(text: string): number {
-  return Math.round(parseFloat(text.replace(/[^\d.]/g, ''))) || 0
+  const [number] = text.replace(/[,\s]/g, '').match(/\d+(\.\d+)?/) ?? []
+  return Math.round(Number(number ?? 0))
 }
 
 /** Compact form used inside the donut: "₹21.4k", "₹8.6k", "₹950". */
@@ -78,14 +79,19 @@ export function computeMoneySummary(
 export interface Settlement {
   memberId: string
   name: string
-  /** Positive: the pool owes them this much. Negative: they still owe the pool. */
+  /** Whole rupees. Positive: the pool owes them this much. Negative: they still owe the pool. */
   amount: number
 }
 
-/** Who gets what back if the trip ended now: what each person paid, less an equal share of the spending. */
+/**
+ * Who gets what back if the trip ended now: what each person paid, less an equal share of the spending.
+ * Rupees that do not divide equally go to the first names, so the rows add up to what is in the pool.
+ */
 export function computeSettlements(members: readonly Member[], expenses: readonly Expense[]): Settlement[] {
   const spent = expenses.reduce((a, e) => a + e.amount, 0)
-  return members.map((m) => ({ memberId: m.id, name: m.name, amount: m.paid - spent / members.length }))
+  const share = Math.ceil(spent / members.length)
+  const spare = share * members.length - spent
+  return members.map((m, i) => ({ memberId: m.id, name: m.name, amount: m.paid - share + (i < spare ? 1 : 0) }))
 }
 
 export interface CategorySlice {

@@ -10,6 +10,7 @@ import type {
   Announcement,
   CreateInviteInput,
   CreateTripInput,
+  Expense,
   InviteInfo,
   JoinTripInput,
   MediaItem,
@@ -19,6 +20,7 @@ import type {
   NewExpenseInput,
   NewPaymentInput,
   OnboardingInput,
+  Payment,
   PoolWrite,
   PostAnnouncementInput,
   TripInvite,
@@ -57,13 +59,14 @@ export interface TripRepository {
   listInvites(tripId: string): Promise<TripInvite[]>
 
   // ── Per-trip writes ──────────────────────────────────────────────────────
-  // Every pool write adds an activity-log line and returns its own undo.
+  // Every pool write adds an activity-log line and returns its own undo. Changes and
+  // removals take the row as it was on screen, and are refused if it has moved on.
   addExpense(tripId: string, input: NewExpenseInput): Promise<PoolWrite>
   updateExpense(tripId: string, input: UpdateExpenseInput): Promise<PoolWrite>
-  deleteExpense(tripId: string, id: string): Promise<PoolWrite>
+  deleteExpense(tripId: string, expense: Expense): Promise<PoolWrite>
   recordPayment(tripId: string, input: NewPaymentInput): Promise<PoolWrite>
   updatePayment(tripId: string, input: UpdatePaymentInput): Promise<PoolWrite>
-  deletePayment(tripId: string, id: string): Promise<PoolWrite>
+  deletePayment(tripId: string, payment: Payment): Promise<PoolWrite>
 
   /** Upload original media (untouched) + a generated thumbnail to the shared bucket. */
   uploadMedia(tripId: string, input: UploadMediaInput): Promise<void>
@@ -76,6 +79,9 @@ export interface TripRepository {
 
   /** Change a member's role (route_head only in production). */
   setMemberRole(memberId: string, role: MemberRole): Promise<void>
+
+  /** Take someone off the trip (route_head only). Refused for the last route_head. */
+  removeMember(memberId: string): Promise<void>
 
   /** Update the caller's own member onboarding fields for a trip. */
   updateMyOnboarding(input: OnboardingInput): Promise<void>

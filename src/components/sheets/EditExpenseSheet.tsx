@@ -30,8 +30,8 @@ export function EditExpenseSheet({ expense }: EditExpenseSheetProps) {
   const amount = parseAmount(draft.amount)
   const isBusy = updateExpense.isPending || deleteExpense.isPending
 
-  const handleSave = () => updateExpense.mutate({ ...draft, id: expense.id, amount }, { onSuccess: closeEditSheet })
-  const handleDelete = () => deleteExpense.mutate(expense.id, { onSuccess: closeEditSheet })
+  const handleSave = () => updateExpense.mutate({ ...draft, expense, amount }, { onSuccess: closeEditSheet })
+  const handleDelete = () => deleteExpense.mutate(expense, { onSuccess: closeEditSheet })
 
   const footer = (
     <>

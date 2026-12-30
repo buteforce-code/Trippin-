@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useTheme } from '../../providers/ThemeProvider'
 import { useUI } from '../../providers/UIProvider'
@@ -17,9 +17,12 @@ import styles from './MobileFrame.module.css'
 export function MobileFrame() {
   const { theme } = useTheme()
   const { addSheetOpen, logSheetOpen, recordMemberId, paymentsMemberId, editTarget, undoOffer, dismissUndo } = useUI()
-  const { canEditMoney } = useTrip()
+  const { canEditMoney, currentTripId } = useTrip()
   const [frame, setFrame] = useState<HTMLElement | null>(null)
   useTripRealtime()
+
+  // An undo is only on offer while its own trip is on screen.
+  useEffect(() => dismissUndo, [currentTripId, dismissUndo])
 
   return (
     <div className="app-bg">

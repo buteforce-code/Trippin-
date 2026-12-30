@@ -11,5 +11,6 @@ export function errorMessage(err: unknown, fallback = 'Something went wrong. Ple
   const text = typeof message === 'string' ? message : ''
   if (OFFLINE.test(text)) return 'Can’t reach the server. Check your connection and try again.'
   if (code === '42501' || /row-level security/i.test(text)) return 'You don’t have permission to change this trip.'
+  if (code === '23503') return 'The person or trip this belongs to has been removed.'
   return text || fallback
 }

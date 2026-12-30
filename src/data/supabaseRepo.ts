@@ -3,8 +3,8 @@
  * writes to the money pool live in poolWrites.ts.
  *
  * The app is multi-trip: every read/write is scoped by an explicit `tripId`
- * supplied by TripProvider. A small per-trip write cache (names, current paid
- * totals) is populated on each getSnapshot.
+ * supplied by TripProvider. A small per-trip write cache (names, for the log) is
+ * populated on each getSnapshot.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../lib/database.types'
@@ -13,6 +13,7 @@ import type {
   CategoryKey,
   CreateInviteInput,
   CreateTripInput,
+  Expense,
   InviteInfo,
   JoinTripInput,
   MediaItem,
@@ -23,6 +24,7 @@ import type {
   NewExpenseInput,
   NewPaymentInput,
   OnboardingInput,
+  Payment,
   PoolWrite,
   PostAnnouncementInput,
   StopState,
@@ -244,7 +246,6 @@ export class SupabaseTripRepository implements TripRepository {
       tripId: trip.id,
       userId,
       actorName: members.find((m) => m.isYou)?.name ?? 'Route Head',
-      perHeadFee: trip.per_head_amount,
       members,
     })
 
@@ -360,8 +361,8 @@ export class SupabaseTripRepository implements TripRepository {
     return pool.updateExpense(this.client, this.ctx(tripId), input)
   }
 
-  async deleteExpense(tripId: string, id: string): Promise<PoolWrite> {
-    return pool.deleteExpense(this.client, this.ctx(tripId), id)
+  async deleteExpense(tripId: string, expense: Expense): Promise<PoolWrite> {
+    return pool.deleteExpense(this.client, this.ctx(tripId), expense)
   }
 
   async recordPayment(tripId: string, input: NewPaymentInput): Promise<PoolWrite> {
@@ -372,8 +373,8 @@ export class SupabaseTripRepository implements TripRepository {
     return pool.updatePayment(this.client, this.ctx(tripId), input)
   }
 
-  async deletePayment(tripId: string, id: string): Promise<PoolWrite> {
-    return pool.deletePayment(this.client, this.ctx(tripId), id)
+  async deletePayment(tripId: string, payment: Payment): Promise<PoolWrite> {
+    return pool.deletePayment(this.client, this.ctx(tripId), payment)
   }
 
   async uploadMedia(tripId: string, { files, stopKey }: UploadMediaInput): Promise<void> {
@@ -490,6 +491,11 @@ export class SupabaseTripRepository implements TripRepository {
       p_member_id: memberId,
       p_role: role,
     })
+    if (error) throw error
+  }
+
+  async removeMember(memberId: string): Promise<void> {
+    const { error } = await this.client.rpc('remove_member', { p_member_id: memberId })
     if (error) throw error
   }
 

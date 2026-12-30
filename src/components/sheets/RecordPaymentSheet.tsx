@@ -13,16 +13,26 @@ const CHIP = { flex: 1, border: 'none', cursor: 'pointer', fontWeight: 700, font
 
 export function RecordPaymentSheet({ memberId }: { memberId: string }) {
   const { data } = useTripSnapshot()
+  const [id] = useState(() => crypto.randomUUID())
   const member = data?.members.find((m) => m.id === memberId)
   if (!data || !member) return null
-  return <RecordPaymentForm member={member} owed={Math.max(0, data.perHeadFee - member.paid)} />
+
+  // A first try can arrive and only its reply get lost. Then it is already in the list, but not yet settled here.
+  const alreadyIn = data.payments.find((p) => p.id === id)?.amount ?? 0
+  return <RecordPaymentForm id={id} member={member} owed={Math.max(0, data.perHeadFee - member.paid + alreadyIn)} />
 }
 
-/** `owed` of 0 means the fee is covered, so anything more is extra money for the pool. */
-function RecordPaymentForm({ member, owed }: { member: Member; owed: number }) {
+interface RecordPaymentFormProps {
+  /** Chosen once per opened sheet, so saving again rewrites the same payment. */
+  id: string
+  member: Member
+  /** 0 means the fee is covered, so anything more is extra money for the pool. */
+  owed: number
+}
+
+function RecordPaymentForm({ id, member, owed }: RecordPaymentFormProps) {
   const { closeRecordSheet } = useUI()
   const recordPayment = useRecordPayment()
-  const [id] = useState(() => crypto.randomUUID())
   const [text, setText] = useState(owed ? String(owed) : '')
 
   const amount = parseAmount(text)
@@ -36,7 +46,7 @@ function RecordPaymentForm({ member, owed }: { member: Member; owed: number }) {
       ]
     : [500, 1000, 2000].map((n) => ({ label: `+${fmt(n)}`, amount: n }))
 
-  const handleSave = () => recordPayment.mutate({ id, memberId: member.id, amount }, { onSuccess: closeRecordSheet })
+  const handleSave = () => recordPayment.mutate({ id, memberId: member.id, amount, owed }, { onSuccess: closeRecordSheet })
 
   const footer = (
     <>

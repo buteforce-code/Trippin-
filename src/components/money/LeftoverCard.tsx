@@ -55,12 +55,11 @@ export function LeftoverCard({ summary, remaining }: LeftoverCardProps) {
 }
 
 function SettlementRow({ settlement: { name, amount } }: { settlement: Settlement }) {
-  const rounded = Math.round(amount)
   return (
     <li style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 12.5, fontWeight: 700, padding: '6px 0', borderTop: '1px solid #eef5f3' }}>
       <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
-      <span style={{ flex: 'none', color: rounded < 0 ? SHORT : BACK }}>
-        {rounded === 0 ? 'settled' : rounded < 0 ? `owes ${fmt(-rounded)}` : `gets ${fmt(rounded)} back`}
+      <span style={{ flex: 'none', color: amount < 0 ? SHORT : BACK }}>
+        {amount === 0 ? 'settled' : amount < 0 ? `owes ${fmt(-amount)}` : `gets ${fmt(amount)} back`}
       </span>
     </li>
   )

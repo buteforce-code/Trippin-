@@ -9,6 +9,7 @@ import type {
   Announcement,
   CreateInviteInput,
   CreateTripInput,
+  Expense,
   InviteInfo,
   JoinTripInput,
   MediaItem,
@@ -17,6 +18,7 @@ import type {
   NewExpenseInput,
   NewPaymentInput,
   OnboardingInput,
+  Payment,
   PoolWrite,
   PostAnnouncementInput,
   TripInvite,
@@ -125,7 +127,7 @@ export function useUpdateExpense() {
 }
 
 export function useDeleteExpense() {
-  return usePoolWrite((tripId, id: string) => tripRepository.deleteExpense(tripId, id))
+  return usePoolWrite((tripId, expense: Expense) => tripRepository.deleteExpense(tripId, expense))
 }
 
 export function useRecordPayment() {
@@ -137,7 +139,7 @@ export function useUpdatePayment() {
 }
 
 export function useDeletePayment() {
-  return usePoolWrite((tripId, id: string) => tripRepository.deletePayment(tripId, id))
+  return usePoolWrite((tripId, payment: Payment) => tripRepository.deletePayment(tripId, payment))
 }
 
 export function useUploadMedia() {
@@ -167,6 +169,17 @@ export function useSetMemberRole(tripId: string | null) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: tripKeys.members(tripId) })
       qc.invalidateQueries({ queryKey: tripKeys.myTrips })
+    },
+  })
+}
+
+export function useRemoveMember(tripId: string | null) {
+  const qc = useQueryClient()
+  return useMutation<void, Error, { memberId: string }>({
+    mutationFn: ({ memberId }) => tripRepository.removeMember(memberId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: tripKeys.members(tripId) })
+      void qc.invalidateQueries({ queryKey: tripKeys.snapshot(tripId) })
     },
   })
 }

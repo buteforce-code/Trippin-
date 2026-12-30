@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { SheetHost } from './sheetHost'
 
@@ -26,14 +26,20 @@ export function SheetShell({ onClose, children, ariaLabel, footer, zIndex = 40 }
     }
   }, [])
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
-    e.stopPropagation()
-    onClose()
-  }
+  // On the document, because the key goes nowhere near the sheet once a tapped button has gone from it.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const topmost = [...document.querySelectorAll('[role="dialog"]')].at(-1)
+      if (e.key !== 'Escape' || e.defaultPrevented || topmost !== panel.current) return
+      e.preventDefault()
+      onClose()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
 
   const sheet = (
-    <div onKeyDown={handleKeyDown} style={{ position: 'absolute', inset: 0, zIndex }}>
+    <div style={{ position: 'absolute', inset: 0, zIndex }}>
       <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(8,50,48,.45)', animation: 'kfade .2s ease' }} aria-hidden="true" />
       <div
         ref={panel}

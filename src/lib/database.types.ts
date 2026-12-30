@@ -463,6 +463,7 @@ export type Database = {
         Args: { p_full_name?: string; p_nickname?: string; p_token: string }
         Returns: string
       }
+      remove_member: { Args: { p_member_id: string }; Returns: undefined }
       set_member_role: {
         Args: {
           p_member_id: string

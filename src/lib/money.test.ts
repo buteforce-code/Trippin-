@@ -55,6 +55,8 @@ describe('parseAmount', () => {
   it('reads what people type', () => {
     expect(parseAmount('1,500')).toBe(1500)
     expect(parseAmount('₹ 5000')).toBe(5000)
+    expect(parseAmount('Rs. 500')).toBe(500)
+    expect(parseAmount('Rs.5,000')).toBe(5000)
   })
 
   it('treats a decimal point as paise, not as extra digits', () => {
@@ -80,9 +82,9 @@ describe('computeSettlements', () => {
     expect(settled.map((s) => s.amount)).toEqual([3000, -2000])
   })
 
-  it('hands back exactly what is left in the pool', () => {
-    const settled = computeSettlements(SEED_MEMBERS, SEED_EXPENSES)
-    expect(settled.reduce((a, s) => a + s.amount, 0)).toBeCloseTo(30000 - 21400, 5)
+  it('hands back exactly what is left in the pool, in whole rupees', () => {
+    const settled = computeSettlements([member(100), member(100), member(100)], [expense('food', 100)])
+    expect(settled.map((s) => s.amount)).toEqual([67, 67, 66])
   })
 })
 

@@ -215,15 +215,18 @@ export interface NewPaymentInput {
   id: string
   memberId: string
   amount: number
+  /** What they still owed before this payment. Anything above it is logged as extra. */
+  owed: number
 }
 
 export interface UpdatePaymentInput {
-  id: string
+  /** The payment as it was before the correction. */
+  payment: Payment
   amount: number
 }
 
-export interface NewExpenseInput {
-  id: string
+/** What someone fills in about an expense. */
+export interface ExpenseInput {
   amount: number
   title: string
   cat: CategoryKey
@@ -233,5 +236,11 @@ export interface NewExpenseInput {
   spentOn: string
 }
 
-/** Edit an existing expense (Route Head / Assistant). Writes an `edit` log entry. */
-export type UpdateExpenseInput = NewExpenseInput
+export interface NewExpenseInput extends ExpenseInput {
+  id: string
+}
+
+export interface UpdateExpenseInput extends ExpenseInput {
+  /** The expense as it was before the edit. */
+  expense: Expense
+}
