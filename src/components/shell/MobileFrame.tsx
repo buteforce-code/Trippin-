@@ -5,6 +5,7 @@ import { useUI } from '../../providers/UIProvider'
 import { useTrip } from '../../providers/TripProvider'
 import { useTripRealtime } from '../../hooks/useTripRealtime'
 import { BottomNav } from './BottomNav'
+import { MissingTripNotice, StaleTripNotice } from './TripLoadNotice'
 import { UndoToast } from './UndoToast'
 import { AddExpenseSheet } from '../sheets/AddExpenseSheet'
 import { ActivityLogSheet } from '../sheets/ActivityLogSheet'
@@ -37,9 +38,11 @@ export function MobileFrame() {
 
         <SheetHost value={frame}>
           <div className={styles.scroll}>
+            <StaleTripNotice />
             <Suspense fallback={null}>
               <Outlet />
             </Suspense>
+            <MissingTripNotice />
           </div>
 
           {/* Money-editing sheets are gated to route_head + assistant; the log and payments are readable by all. */}

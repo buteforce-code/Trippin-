@@ -16,6 +16,7 @@ import { CATS } from '../lib/catalog'
 import { isUnreachable } from '../lib/errors'
 import { fmt } from '../lib/money'
 import { shortLabelFromISO } from '../lib/time'
+import { giveUpAfter } from '../lib/timeout'
 import type { Expense, ExpenseInput, NewExpenseInput, NewPaymentInput, Payment, PoolWrite, UpdateExpenseInput, UpdatePaymentInput } from './types'
 
 type Tables = Database['public']['Tables']
@@ -49,12 +50,6 @@ const UNSURE = 'Can’t reach the server, so this may or may not be saved. Tap a
 /** A sheet stays open while it saves, and on a bad connection a request can hang for minutes. */
 const WRITE_LIMIT_MS = 15_000
 const LOOK_LIMIT_MS = 8_000
-
-function giveUpAfter(ms: number): AbortSignal {
-  const controller = new AbortController()
-  setTimeout(() => controller.abort(), ms)
-  return controller.signal
-}
 
 /** Filters for one row, as long as it still holds these values. Blank ones are not compared. */
 function holding({ id, tripId }: RowRef, values: Values): Values {
@@ -147,13 +142,8 @@ async function take<T extends PoolTable>(client: Client, table: T, copy: NewRow<
 
 /** Resolves to whether the line was saved. */
 async function log(client: Client, ctx: WriteContext, kind: Database['public']['Enums']['log_kind'], detail: string): Promise<boolean> {
-  const { error } = await client.from('activity_log').insert({
-    trip_id: ctx.tripId,
-    actor_user_id: ctx.userId,
-    actor_name: ctx.actorName,
-    kind,
-    detail,
-  })
+  const line = { trip_id: ctx.tripId, actor_user_id: ctx.userId, actor_name: ctx.actorName, kind, detail }
+  const { error } = await client.from('activity_log').insert(line).abortSignal(giveUpAfter(LOOK_LIMIT_MS))
   return !error
 }
 

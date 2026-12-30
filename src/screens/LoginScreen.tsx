@@ -1,19 +1,33 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../providers/AuthProvider'
 import { APP_NAME, APP_TAGLINE, APP_VENDOR } from '../lib/brand'
+import { isUnreachable } from '../lib/errors'
+import { isInvitePath, pendingInvite } from '../lib/pendingInvite'
+import { subtle } from '../components/onboarding/formStyles'
+import { ErrorNote } from '../components/ui/ErrorNote'
+import { SleepHint } from '../components/ui/LoadError'
 import focus from '../components/ui/focus.module.css'
 
 export function LoginScreen() {
-  const { signInWithGoogle } = useAuth()
-  const [error, setError] = useState<string | null>(null)
+  const { signInWithGoogle, signInError } = useAuth()
+  const [error, setError] = useState<unknown>(signInError)
   const [googleBusy, setGoogleBusy] = useState(false)
+  const isInvited = isInvitePath(window.location.pathname) || pendingInvite() !== null
+
+  useEffect(() => {
+    // Back from Google's page, a phone shows this one as it was left: busy.
+    const onShow = (event: PageTransitionEvent) => event.persisted && setGoogleBusy(false)
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [])
 
   const onGoogle = async () => {
     setGoogleBusy(true)
     setError(null)
-    const { error: err } = await signInWithGoogle()
-    // On success the browser redirects to Google; on failure we stay put.
-    if (err) {
+    try {
+      // On success the browser leaves for Google, so the button stays busy.
+      await signInWithGoogle()
+    } catch (err) {
       setError(err)
       setGoogleBusy(false)
     }
@@ -33,6 +47,12 @@ export function LoginScreen() {
             <img src="/buteforce-wordmark-white.png" alt={APP_VENDOR} style={{ height: 13, width: 'auto', display: 'block' }} />
           </div>
         </div>
+
+        {isInvited && (
+          <div style={{ ...subtle, textAlign: 'center', margin: '0 0 14px' }}>
+            <b style={{ color: 'var(--ink)' }}>You’ve been invited to a trip.</b> Sign in to join it.
+          </div>
+        )}
 
         {/* Primary: Continue with Google */}
         <button
@@ -64,11 +84,8 @@ export function LoginScreen() {
           {googleBusy ? 'Connecting…' : 'Continue with Google'}
         </button>
 
-        {error && (
-          <div role="status" aria-live="polite">
-            <div style={{ fontSize: 12, color: '#d14328', fontWeight: 700, marginTop: 10, textAlign: 'center' }}>{error}</div>
-          </div>
-        )}
+        <ErrorNote error={error} />
+        {isUnreachable(error) && <SleepHint />}
       </div>
     </div>
   )

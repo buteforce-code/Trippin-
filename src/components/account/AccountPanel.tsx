@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../../providers/AuthProvider'
 import { MUTED_TEXT } from '../ui/a11y'
+import { ErrorNote } from '../ui/ErrorNote'
 import focus from '../ui/focus.module.css'
 
 /**
@@ -11,14 +12,18 @@ import focus from '../ui/focus.module.css'
 export function AccountPanel() {
   const { session, signOut } = useAuth()
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
 
   const email = session?.user?.email ?? null
   const initial = (email ?? '·').trim().charAt(0).toUpperCase() || '·'
 
   const onSignOut = async () => {
     setBusy(true)
+    setError(null)
     try {
       await signOut()
+    } catch (err) {
+      setError(err)
     } finally {
       // If sign-out fails we re-enable the button; on success this unmounts.
       setBusy(false)
@@ -29,6 +34,7 @@ export function AccountPanel() {
     <div
       style={{
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         gap: 12,
         background: '#fff',
@@ -105,6 +111,7 @@ export function AccountPanel() {
         </svg>
         {busy ? 'Signing out…' : 'Sign out'}
       </button>
+      {error !== null && <div style={{ flexBasis: '100%' }}><ErrorNote error={error} /></div>}
     </div>
   )
 }

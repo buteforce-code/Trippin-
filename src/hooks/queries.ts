@@ -71,7 +71,7 @@ export function useJoinTrip() {
 }
 
 /** Resolve an invite token for a preview (disabled until a token is present). */
-export function useInviteInfo(token: string | undefined) {
+export function useInviteInfo(token: string | null) {
   return useQuery<InviteInfo | null>({
     queryKey: tripKeys.invite(token ?? ''),
     queryFn: () => tripRepository.getInviteInfo(token as string),

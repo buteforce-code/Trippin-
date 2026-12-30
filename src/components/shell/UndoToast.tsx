@@ -12,16 +12,16 @@ interface UndoToastProps {
   onClose: () => void
 }
 
-/** "Recorded Ravi's payment · ₹5,000 [Undo]". Leaves by itself unless it is being touched or focused. */
+/** "Recorded Ravi's payment · ₹5,000 [Undo]". Leaves by itself unless it is being touched or focused, or the undo failed. */
 export function UndoToast({ write, onClose }: UndoToastProps) {
   const undo = useMutation({ mutationFn: write.undo })
   const [isHeld, setHeld] = useState(false)
 
   useEffect(() => {
-    if (undo.isPending || isHeld) return
+    if (undo.isPending || undo.isError || isHeld) return
     const timer = setTimeout(onClose, undo.isSuccess ? DONE_MS : OFFER_MS)
     return () => clearTimeout(timer)
-  }, [undo.isPending, undo.isSuccess, isHeld, onClose])
+  }, [undo.isPending, undo.isError, undo.isSuccess, isHeld, onClose])
 
   const text = undo.isSuccess ? 'Undone' : undo.error ? `Couldn’t undo. ${errorMessage(undo.error)}` : write.detail
 

@@ -4,6 +4,7 @@ import { MobileFrame } from './components/shell/MobileFrame'
 import { TripGate } from './components/TripGate'
 import { BrandSplash } from './components/motion/BrandSplash'
 import { MyTripsScreen } from './screens/MyTripsScreen'
+import { pendingInvite } from './lib/pendingInvite'
 
 // Route-level code splitting: each per-trip screen ships as its own chunk.
 const HomeScreen = lazy(() => import('./screens/HomeScreen').then((m) => ({ default: m.HomeScreen })))
@@ -18,6 +19,11 @@ const AnnouncementsScreen = lazy(() => import('./screens/AnnouncementsScreen').t
 const CreateTripScreen = lazy(() => import('./screens/CreateTripScreen').then((m) => ({ default: m.CreateTripScreen })))
 const JoinTripScreen = lazy(() => import('./screens/JoinTripScreen').then((m) => ({ default: m.JoinTripScreen })))
 const OnboardingScreen = lazy(() => import('./screens/OnboardingScreen').then((m) => ({ default: m.OnboardingScreen })))
+
+/** `/` is also where Google sends people back to, so an invite they had opened carries on from here. */
+function Landing() {
+  return <Navigate to={pendingInvite() ?? '/my-trips'} replace />
+}
 
 function App() {
   return (
@@ -49,8 +55,7 @@ function App() {
           <Route path="/announcements" element={<AnnouncementsScreen />} />
         </Route>
 
-        {/* Landing + unknown routes → the My Trips home. */}
-        <Route path="/" element={<Navigate to="/my-trips" replace />} />
+        <Route path="/" element={<Landing />} />
         <Route path="*" element={<Navigate to="/my-trips" replace />} />
       </Routes>
     </Suspense>

@@ -4,6 +4,7 @@ import { useTheme } from '../providers/ThemeProvider'
 import { fmt } from '../lib/money'
 import { APP_NAME, APP_VENDOR } from '../lib/brand'
 import { MUTED_TEXT } from '../components/ui/a11y'
+import { LoadError } from '../components/ui/LoadError'
 import { ROLE_BADGE } from '../components/members/roleBadgeStyles'
 import { AccountPanel } from '../components/account/AccountPanel'
 import focus from '../components/ui/focus.module.css'
@@ -17,7 +18,7 @@ import focus from '../components/ui/focus.module.css'
 export function MyTripsScreen() {
   const navigate = useNavigate()
   const { theme } = useTheme()
-  const { trips, currentTripId, setCurrentTripId, isLoadingTrips } = useTrip()
+  const { trips, currentTripId, setCurrentTripId, isLoadingTrips, tripsError, refetchTrips } = useTrip()
 
   const enterTrip = (id: string) => {
     setCurrentTripId(id)
@@ -49,13 +50,15 @@ export function MyTripsScreen() {
             Your trips
           </h1>
           <p style={{ fontSize: 13.5, fontWeight: 600, color: MUTED_TEXT, marginTop: 4 }}>
-            {hasTrips ? 'Pick a trip to jump back in.' : "You're not in any trips yet — start one or join with an invite."}
+            {hasTrips || isLoadingTrips || tripsError ? 'Pick a trip to jump back in.' : "You're not in any trips yet — start one or join with an invite."}
           </p>
         </header>
 
         {/* Trips list */}
         {isLoadingTrips ? (
-          <div style={{ fontSize: 13, color: MUTED_TEXT, fontWeight: 600, padding: '8px 2px' }}>Loading your trips…</div>
+          <div role="status" style={{ fontSize: 13, color: MUTED_TEXT, fontWeight: 600, padding: '8px 2px' }}>Loading your trips…</div>
+        ) : tripsError ? (
+          <LoadError title="Couldn’t load your trips" error={tripsError} onRetry={refetchTrips} />
         ) : hasTrips ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
             {trips.map((t) => {

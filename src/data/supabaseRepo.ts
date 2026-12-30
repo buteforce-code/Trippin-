@@ -139,6 +139,7 @@ export class SupabaseTripRepository implements TripRepository {
       .from('members')
       .select('trip_id, role, nickname')
       .eq('user_id', userId)
+      .retry(false) // the query on top of this tries again already
     if (memErr) throw memErr
 
     const rows = memberRows ?? []
@@ -217,6 +218,7 @@ export class SupabaseTripRepository implements TripRepository {
       .from('trips')
       .select('*')
       .eq('id', tripId)
+      .retry(false) // the query on top of this tries again already
       .maybeSingle()
     if (tripErr) throw tripErr
     if (!trip) throw new Error('Trip not found, or you no longer have access to it.')

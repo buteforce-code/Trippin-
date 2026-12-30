@@ -1,22 +1,20 @@
 import type { ReactNode } from 'react'
-import { isSupabaseConfigured } from '../lib/supabase'
+import { APP_NAME } from '../lib/brand'
 import { useAuth } from '../providers/AuthProvider'
 import { LoginScreen } from '../screens/LoginScreen'
 import { BrandSplash } from './motion/BrandSplash'
+import { LoadErrorPage } from './ui/LoadError'
 
-/**
- * Gates the app behind auth when Supabase is configured. With no Supabase env,
- * renders children directly (mock-data mode for local UI work).
- */
+const NO_ANSWER = new Error('Signing in timed out')
+
+/** Shows the app only to someone who is signed in. */
 export function AuthGate({ children }: { children: ReactNode }) {
-  const { session, loading } = useAuth()
+  const { session, status } = useAuth()
 
-  if (!isSupabaseConfigured) return <>{children}</>
-
-  if (loading) {
-    return <BrandSplash />
+  if (status === 'checking') return <BrandSplash />
+  if (status === 'unreachable') {
+    return <LoadErrorPage title={`${APP_NAME} can’t open right now`} error={NO_ANSWER} onRetry={() => window.location.reload()} />
   }
-
   if (!session) return <LoginScreen />
 
   return <>{children}</>

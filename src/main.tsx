@@ -12,12 +12,20 @@ import { UIProvider } from './providers/UIProvider.tsx'
 import { AuthProvider } from './providers/AuthProvider.tsx'
 import { TripProvider } from './providers/TripProvider.tsx'
 import { AuthGate } from './components/AuthGate.tsx'
+import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 
 registerSW({ immediate: true })
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, refetchOnWindowFocus: false },
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      retry: 2,
+      // The default makes an offline read wait without an error, which looks like "no trips yet".
+      networkMode: 'always',
+      refetchOnReconnect: true,
+    },
     // The default holds an offline save and sends it later without a word, which is how
     // a payment gets recorded twice. Try at once instead, and show the failure.
     mutations: { networkMode: 'always' },
@@ -26,20 +34,22 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <AuthProvider>
-          <AuthGate>
-            <TripProvider>
-              <UIProvider>
-                <BrowserRouter>
-                  <App />
-                </BrowserRouter>
-              </UIProvider>
-            </TripProvider>
-          </AuthGate>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <AuthProvider>
+            <AuthGate>
+              <TripProvider>
+                <UIProvider>
+                  <BrowserRouter>
+                    <App />
+                  </BrowserRouter>
+                </UIProvider>
+              </TripProvider>
+            </AuthGate>
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   </StrictMode>,
 )

@@ -20,6 +20,8 @@ interface TripContextValue {
   /** route_head — manages members, roles, invites, trip settings. */
   isRouteHead: boolean
   isLoadingTrips: boolean
+  /** Why `trips` is empty when it could not be loaded at all. */
+  tripsError: Error | null
   /** Re-run the trips query (after create/join). */
   refetchTrips: () => void
 }
@@ -73,7 +75,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
       myRole,
       canEditMoney: myRole === 'route_head' || myRole === 'assistant',
       isRouteHead: myRole === 'route_head',
-      isLoadingTrips: tripsQuery.isLoading,
+      isLoadingTrips: tripsQuery.isPending,
+      tripsError: tripsQuery.data ? null : tripsQuery.error,
       refetchTrips: () => { void tripsQuery.refetch() },
     }),
     [trips, currentTripId, currentTrip, myRole, tripsQuery],

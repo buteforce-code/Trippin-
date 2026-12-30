@@ -8,7 +8,7 @@
  */
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { supabase } from '../lib/supabase'
 import { useAuth } from '../providers/AuthProvider'
 
 export interface LivePosition {
@@ -25,7 +25,7 @@ const SHARE_MS = 60_000
 export function useLiveLocations(tripId: string | null) {
   return useQuery<LivePosition[]>({
     queryKey: ['live-locations', tripId],
-    enabled: Boolean(tripId) && isSupabaseConfigured,
+    enabled: Boolean(tripId),
     refetchInterval: POLL_MS,
     refetchOnWindowFocus: true,
     queryFn: async () => {

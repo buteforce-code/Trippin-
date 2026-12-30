@@ -19,6 +19,18 @@ describe('errorMessage', () => {
     }
   })
 
+  it('recognises what the libraries call a request without an answer', () => {
+    for (const err of [new DOMException('signal is aborted without reason', 'AbortError'), { name: 'AuthRetryableFetchError', message: '{}', status: 503 }]) {
+      expect(isUnreachable(err)).toBe(true)
+      expect(errorMessage(err)).toMatch(/can’t reach the server/i)
+    }
+  })
+
+  it('never shows an unreadable error body', () => {
+    expect(errorMessage({ message: '{}' }, 'Could not sign in.')).toBe('Could not sign in.')
+    expect(errorMessage({ message: '[object Object]' }, 'Could not sign in.')).toBe('Could not sign in.')
+  })
+
   it('does not mistake a refusal for a lost connection', () => {
     expect(isUnreachable({ code: '42501', message: 'new row violates row-level security policy' })).toBe(false)
     expect(isUnreachable(null)).toBe(false)
