@@ -10,10 +10,12 @@ const OFFLINE = { message: 'TypeError: Failed to fetch', code: '' }
 /** What the database holds for the person being removed. */
 let payments: { data: { id: string }[] | null; error: unknown }
 const rpc = vi.fn(async () => ({ error: null }))
+const upsert = vi.fn(async () => ({ error: null }))
 
 function repository(): SupabaseTripRepository {
-  const query = { select: () => query, eq: () => query, limit: async () => payments }
-  return new SupabaseTripRepository({ from: () => query, rpc } as unknown as SupabaseClient<Database>)
+  const query = { select: () => query, eq: () => query, limit: async () => payments, maybeSingle: async () => ({ data: { name: 'Ravi' }, error: null }), upsert }
+  const auth = { getSession: async () => ({ data: { session: { user: { id: 'u1' } } }, error: null }) }
+  return new SupabaseTripRepository({ from: () => query, rpc, auth } as unknown as SupabaseClient<Database>)
 }
 
 beforeEach(() => {
@@ -38,4 +40,10 @@ describe('taking someone off a trip, which also deletes their payments', () => {
     await repository().removeMember('ravi')
     expect(rpc).toHaveBeenCalledWith('remove_member', { p_member_id: 'ravi' })
   })
+})
+
+it('an announcement carries its author’s name, and never writes over one that is already there', async () => {
+  await repository().postAnnouncement('t1', { id: 'a1', body: 'Bus at 6', pinned: false })
+  const row = { id: 'a1', trip_id: 't1', author_user_id: 'u1', author_name: 'Ravi', body: 'Bus at 6', pinned: false }
+  expect(upsert).toHaveBeenCalledWith(row, { ignoreDuplicates: true })
 })

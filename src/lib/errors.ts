@@ -1,5 +1,6 @@
-/** The browser's own wording, a request we stopped waiting for, or a gateway's page in place of the database. */
-const NO_ANSWER = /failed to fetch|fetch failed|networkerror|load failed|network request failed|aborterror|timed out|upstream connect error|^\s*</i
+/** The browser's own wording (three kinds from iPhones), a request we stopped waiting for, or a gateway's page in place of the database. */
+const NO_ANSWER =
+  /failed to fetch|fetch failed|networkerror|network error|load failed|connection was lost|appears to be offline|network request failed|aborterror|timed out|upstream connect error|^\s*</i
 const NO_ANSWER_NAMES = ['AbortError', 'TimeoutError', 'AuthRetryableFetchError', 'FunctionsFetchError']
 const TIMED_OUT = /aborterror|timeouterror|timed out/i
 /** What a library makes of an error body that it could not read. */

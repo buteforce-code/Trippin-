@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useUploads } from '../../hooks/uploads'
 import { useAuth } from '../../providers/AuthProvider'
 import { MUTED_TEXT } from '../ui/a11y'
 import { ErrorNote } from '../ui/ErrorNote'
@@ -11,6 +12,10 @@ import focus from '../ui/focus.module.css'
  */
 export function AccountPanel() {
   const { session, signOut } = useAuth()
+  const { uploads } = useUploads()
+  const unsent = uploads.filter((upload) => upload.status !== 'success').length
+  const [isWarned, setWarned] = useState(false)
+  const isWarning = isWarned && unsent > 0
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
 
@@ -84,7 +89,7 @@ export function AccountPanel() {
 
       <button
         type="button"
-        onClick={onSignOut}
+        onClick={() => (unsent > 0 && !isWarned ? setWarned(true) : void onSignOut())}
         disabled={busy}
         className={`pressable ${focus.ring}`}
         style={{
@@ -109,8 +114,13 @@ export function AccountPanel() {
           <path d="M16 17l5-5-5-5" />
           <path d="M21 12H9" />
         </svg>
-        {busy ? 'Signing out…' : 'Sign out'}
+        {busy ? 'Signing out…' : isWarning ? 'Sign out anyway' : 'Sign out'}
       </button>
+      {isWarning && (
+        <div role="alert" style={{ flexBasis: '100%', fontSize: 12.5, fontWeight: 700, color: '#a8321f', lineHeight: 1.4 }}>
+          {unsent === 1 ? 'A photo or video hasn’t' : `${unsent} photos or videos haven’t`} been uploaded yet. Signing out now loses {unsent === 1 ? 'it' : 'them'}.
+        </div>
+      )}
       {error !== null && <div style={{ flexBasis: '100%' }}><ErrorNote error={error} /></div>}
     </div>
   )

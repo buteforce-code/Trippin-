@@ -8,8 +8,8 @@ import type { Database } from '../lib/database.types'
 import { isUnreachable } from '../lib/errors'
 import { resolveLocationTag } from '../lib/geo'
 import { classifyQuality, detectDevice, fileExtension, generateThumbnail, readDimensions } from '../lib/media'
-import { resumableUpload } from '../lib/resumableUpload'
-import { bestEffort } from '../lib/timeout'
+import { NO_CONNECTION, resumableUpload, STALL_LIMIT_MS } from '../lib/resumableUpload'
+import { bestEffort, watchForStall } from '../lib/timeout'
 import type { WriteContext } from './poolWrites'
 import { removeRow } from './rows'
 import type { MediaItem, MediaViewSource, NewMediaInput } from './types'
@@ -44,13 +44,24 @@ async function askDrive(client: Client, body: Record<string, unknown>): Promise<
   return data
 }
 
-/** Resolves to the id Drive gave the file. */
-async function sendToDrive(uploadUrl: string, file: File): Promise<string> {
-  const response = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType(file) }, body: file })
-  const reply: unknown = response.ok ? await response.json() : null
-  const id = typeof reply === 'object' && reply !== null && 'id' in reply ? reply.id : null
-  if (typeof id !== 'string') throw new Error(DRIVE_REFUSED)
-  return id
+/** Resolves to the id Drive gave the file. Not with fetch, which cannot say whether an upload is still moving. */
+function sendToDrive(uploadUrl: string, file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    const watch = watchForStall(STALL_LIMIT_MS, () => request.abort())
+    request.upload.onprogress = watch.alive
+    request.onloadend = () => {
+      watch.stop()
+      const reply: unknown = request.response
+      const id = typeof reply === 'object' && reply !== null && 'id' in reply ? reply.id : null
+      if (typeof id === 'string') resolve(id)
+      else reject(new Error(request.status === 0 ? NO_CONNECTION : DRIVE_REFUSED))
+    }
+    request.open('PUT', uploadUrl)
+    request.responseType = 'json'
+    request.setRequestHeader('Content-Type', contentType(file))
+    request.send(file)
+  })
 }
 
 // ── Sending ────────────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useUploads } from '../../hooks/uploads'
+import { useUploads, type NewUpload } from '../../hooks/uploads'
 import { useTheme } from '../../providers/ThemeProvider'
+import { useTrip } from '../../providers/TripProvider'
 import { ErrorNote } from '../ui/ErrorNote'
 import focus from '../ui/focus.module.css'
 
@@ -26,9 +27,7 @@ const SHUTTER_BOTTOM = 'calc(env(safe-area-inset-bottom, 0px) + 28px)'
 const TOP_INSET = 'calc(env(safe-area-inset-top, 0px) + 14px)'
 
 /** A captured still plus its object URL, kept together so we can revoke cleanly. */
-interface Shot {
-  id: string
-  file: File
+interface Shot extends NewUpload {
   url: string
 }
 
@@ -47,6 +46,7 @@ interface Shot {
  */
 export function CameraCapture({ onClose }: CameraCaptureProps) {
   const { uploads, send, forget } = useUploads()
+  const { currentTripId } = useTrip()
   const { theme } = useTheme()
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -127,8 +127,11 @@ export function CameraCapture({ onClose }: CameraCaptureProps) {
     setFacing((prev) => (prev === 'environment' ? 'user' : 'environment'))
   }, [])
 
-  /** Keep a picture on screen until it is posted or retaken. */
-  const hold = useCallback((file: File) => setShot({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) }), [])
+  /** Keep a picture on screen until it is posted or retaken. It belongs to the trip it was taken in. */
+  const hold = useCallback(
+    (file: File) => setShot({ tripId: currentTripId as string, id: crypto.randomUUID(), file, isOnlyCopy: true, url: URL.createObjectURL(file) }),
+    [currentTripId],
+  )
 
   /** Draw the current video frame to a canvas, hold it for review. */
   const shoot = useCallback(() => {

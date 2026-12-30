@@ -29,9 +29,18 @@ export function InvitePanel({ tripId, tripName }: InvitePanelProps) {
   const createInvite = useCreateInvite(tripId)
   const setActive = useSetInviteActive(tripId)
   const [sharedId, setSharedId] = useState<string | null>(null)
+  const [nextId, setNextId] = useState(() => crypto.randomUUID())
 
   const onCreate = () => {
-    createInvite.mutate({ role: 'member' }, { onSuccess: (invite) => setSharedId(invite.id) })
+    createInvite.mutate(
+      { id: nextId, role: 'member' },
+      {
+        onSuccess: (invite) => {
+          setSharedId(invite.id)
+          setNextId(crypto.randomUUID())
+        },
+      },
+    )
   }
 
   const row = (invite: TripInvite) => {

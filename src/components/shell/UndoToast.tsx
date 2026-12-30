@@ -27,6 +27,7 @@ export function UndoToast({ write, onClose }: UndoToastProps) {
 
   return (
     <div
+      data-unsaved // a reload would take the undo away
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)}

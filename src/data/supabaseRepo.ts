@@ -116,6 +116,17 @@ export class SupabaseTripRepository implements TripRepository {
     return ctx
   }
 
+  /** Who is writing, and the name the others know them by. Asks for it while the trip itself has not loaded. */
+  private async author(tripId: string): Promise<{ userId: string; name: string }> {
+    const ctx = this.ctxByTrip.get(tripId)
+    const userId = ctx?.userId ?? (await this.currentUserId())
+    if (!userId) throw new Error('You are signed out. Sign in again first.')
+    if (ctx) return { userId, name: ctx.actorName }
+    const { data, error } = await this.client.from('members').select('name').eq('trip_id', tripId).eq('user_id', userId).maybeSingle()
+    if (error) throw error
+    return { userId, name: data?.name ?? 'Route Head' }
+  }
+
   // ── Multi-trip / membership ──────────────────────────────────────────────
 
   async listMyTrips(): Promise<TripListItem[]> {
@@ -372,16 +383,10 @@ export class SupabaseTripRepository implements TripRepository {
   }
 
   async postAnnouncement(tripId: string, { id, body, pinned }: PostAnnouncementInput): Promise<void> {
-    const ctx = this.ctxByTrip.get(tripId)
-    const userId = ctx?.userId ?? (await this.currentUserId())
-    const { error } = await this.client.from('announcements').upsert({
-      id,
-      trip_id: tripId,
-      author_user_id: userId,
-      author_name: ctx?.actorName ?? 'Route Head',
-      body,
-      pinned,
-    })
+    const author = await this.author(tripId)
+    const row = { id, trip_id: tripId, author_user_id: author.userId, author_name: author.name, body, pinned }
+    // One that is there already was posted by an earlier try, and may have been reworded since.
+    const { error } = await this.client.from('announcements').upsert(row, { ignoreDuplicates: true })
     if (error) throw error
   }
 
@@ -393,11 +398,12 @@ export class SupabaseTripRepository implements TripRepository {
     return removeRow(this.client, 'announcements', id, 'Only the person who posted this, or the Route Head, can delete it.')
   }
 
-  async createInvite(tripId: string, { role, maxUses, expiresAt }: CreateInviteInput): Promise<TripInvite> {
+  async createInvite(tripId: string, { id, role, maxUses, expiresAt }: CreateInviteInput): Promise<TripInvite> {
     const userId = await this.currentUserId()
     const { data, error } = await this.client
       .from('trip_invites')
-      .insert({
+      .upsert({
+        id,
         trip_id: tripId,
         role: role ?? 'member',
         max_uses: maxUses ?? null,

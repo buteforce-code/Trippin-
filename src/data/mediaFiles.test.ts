@@ -10,7 +10,7 @@ const { resumableUpload, readDimensions, generateThumbnail } = vi.hoisted(() => 
   generateThumbnail: vi.fn(),
 }))
 vi.mock('../lib/supabase', () => ({ supabase: {} }))
-vi.mock('../lib/resumableUpload', () => ({ resumableUpload }))
+vi.mock('../lib/resumableUpload', () => ({ resumableUpload, STALL_LIMIT_MS: 90_000, NO_CONNECTION: 'Network request failed' }))
 vi.mock('../lib/geo', () => ({ resolveLocationTag: () => Promise.resolve('Kollam') }))
 vi.mock('../lib/media', async (original) => ({ ...(await original<object>()), readDimensions, generateThumbnail }))
 
@@ -49,6 +49,25 @@ function backend({ rows = [] as string[], refuses = false, drive = { data: null,
   return { client: client as unknown as SupabaseClient<Database>, removed, saved }
 }
 
+/** Google Drive's end of an upload. Answers with `reply`, or goes quiet without one. */
+class DriveRequest {
+  static reply: { status: number; response: unknown } | null = null
+  upload: { onprogress?: () => void } = {}
+  status = 0
+  response: unknown = null
+  onloadend = (): void => undefined
+  open(): void {}
+  setRequestHeader(): void {}
+  send(): void {
+    if (!DriveRequest.reply) return
+    Object.assign(this, DriveRequest.reply)
+    this.onloadend()
+  }
+  abort(): void {
+    this.onloadend()
+  }
+}
+
 const CTX = { tripId: 't1', userId: 'u1', actorName: 'Asha', members: [] }
 const photo = (bytes = 10) => {
   const file = new File(['x'], 'beach.JPG', { type: 'image/jpeg' })
@@ -63,7 +82,10 @@ describe('sending a photo', () => {
     readDimensions.mockReset().mockResolvedValue({ width: 4000, height: 3000, isVideo: false })
     generateThumbnail.mockReset().mockResolvedValue(new Blob(['t']))
   })
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   it('uses the same row and the same file name for every try', async () => {
     const { client, saved } = backend()
@@ -98,6 +120,26 @@ describe('sending a photo', () => {
     await uploadMedia(client, CTX, { id: 'm1', file: photo(20 * 1024 * 1024) })
     expect(resumableUpload).toHaveBeenCalledOnce()
     expect(saved[0]).toMatchObject({ original_provider: 'supabase' })
+  })
+
+  it('keeps a large file on Google Drive when that takes it', async () => {
+    vi.stubGlobal('XMLHttpRequest', DriveRequest)
+    DriveRequest.reply = { status: 200, response: { id: 'drive-1' } }
+    const { client, saved } = backend({ drive: { data: { uploadUrl: 'https://drive.example.test' }, error: null } })
+    await uploadMedia(client, CTX, { id: 'm1', file: photo(20 * 1024 * 1024) })
+    expect(resumableUpload).not.toHaveBeenCalled()
+    expect(saved[0]).toMatchObject({ original_provider: 'drive', storage_path_original: 'drive-1' })
+  })
+
+  it('gives up on Google Drive once nothing moves any more', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('XMLHttpRequest', DriveRequest)
+    DriveRequest.reply = null
+    const { client, saved } = backend({ drive: { data: { uploadUrl: 'https://drive.example.test' }, error: null } })
+    const upload = expect(uploadMedia(client, CTX, { id: 'm1', file: photo(20 * 1024 * 1024) })).rejects.toThrow('Network request failed')
+    await vi.advanceTimersByTimeAsync(95_000)
+    await upload
+    expect(saved).toEqual([])
   })
 
   it('does not fall back while there is no connection at all', async () => {

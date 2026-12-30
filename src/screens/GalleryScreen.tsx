@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useTripSnapshot } from '../hooks/queries'
 import { useUploads } from '../hooks/uploads'
+import { useTrip } from '../providers/TripProvider'
 import { useCountUp } from '../hooks/useCountUp'
 import { MediaTile } from '../components/gallery/MediaTile'
 import { CameraCapture } from '../components/gallery/CameraCapture'
@@ -16,6 +17,7 @@ const stillThere = (chips: readonly FilterChip[], key: string): string => (chips
 
 export function GalleryScreen() {
   const { data } = useTripSnapshot()
+  const { currentTripId } = useTrip()
   const { uploads, send, forget } = useUploads()
   const t = useCountUp()
   const [chosenPlace, setPlace] = useState('all')
@@ -50,7 +52,7 @@ export function GalleryScreen() {
   const failed = uploads.filter((upload) => upload.status === 'error')
 
   const onFiles = (input: HTMLInputElement) => {
-    send(Array.from(input.files ?? [], (file) => ({ id: crypto.randomUUID(), file })))
+    send(Array.from(input.files ?? [], (file) => ({ tripId: currentTripId as string, id: crypto.randomUUID(), file })))
     input.value = '' // so that the same photo can be chosen again
   }
 
@@ -107,7 +109,7 @@ export function GalleryScreen() {
         </>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 11 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 11, marginTop: 12 }}>
         <button
           type="button"
           onClick={() => setCameraOpen(true)}

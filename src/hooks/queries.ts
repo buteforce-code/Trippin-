@@ -283,7 +283,7 @@ export function useCreateInvite(tripId: string | null) {
   return useMutation<TripInvite, Error, CreateInviteInput>({
     mutationFn: (input) => tripRepository.createInvite(tripId as string, input),
     onSuccess: (invite) => {
-      qc.setQueryData<TripInvite[]>(tripKeys.invites(tripId), (old = []) => [invite, ...old])
+      qc.setQueryData<TripInvite[]>(tripKeys.invites(tripId), (old = []) => [invite, ...old.filter(({ id }) => id !== invite.id)])
       void qc.invalidateQueries({ queryKey: tripKeys.invites(tripId) })
     },
   })

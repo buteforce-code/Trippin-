@@ -33,6 +33,22 @@ describe('writing an announcement', () => {
     expect(first.body).toBe('Bus at 6')
   })
 
+  it('is a new post once the words change, so that it cannot replace the first one', async () => {
+    repo.postAnnouncement.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    show(<AnnouncementComposer tripId="t1" />)
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: 'Bus at 6' } })
+    fireEvent.click(button(/^post$/i))
+    await screen.findByText(/can’t reach the server/i)
+
+    fireEvent.change(box, { target: { value: 'Dinner at 8' } })
+    fireEvent.click(button(/^post$/i))
+    await waitFor(() => expect(box).toHaveValue(''))
+    const [first, second] = repo.postAnnouncement.mock.calls.map(([, input]) => input)
+    expect(second.body).toBe('Dinner at 8')
+    expect(second.id).not.toBe(first.id)
+  })
+
   it('starts a new post after one went through', async () => {
     show(<AnnouncementComposer tripId="t1" />)
     const box = screen.getByRole('textbox')

@@ -2,7 +2,6 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { registerSW } from 'virtual:pwa-register'
 import './styles/tokens.css'
 import './styles/keyframes.css'
 import './styles/global.css'
@@ -13,6 +12,7 @@ import { AuthProvider } from './providers/AuthProvider.tsx'
 import { TripProvider } from './providers/TripProvider.tsx'
 import { AuthGate } from './components/AuthGate.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
+import { keepUpToDate } from './lib/appUpdate.ts'
 import { isTimeout } from './lib/errors.ts'
 
 const queryClient = new QueryClient({
@@ -32,21 +32,7 @@ const queryClient = new QueryClient({
   },
 })
 
-/** A new version reloads the page, which must not cut off an upload or a half-filled form. */
-function isInUse(): boolean {
-  const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
-  return queryClient.isMutating() > 0 || [...fields].some((field) => field.value !== '')
-}
-
-registerSW({
-  immediate: true,
-  // A phone can keep the app open for days, so look for a newer version each time it comes back to the screen.
-  onRegisteredSW: (_url, registration) => {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && !isInUse()) void registration?.update().catch(() => undefined)
-    })
-  },
-})
+keepUpToDate(queryClient)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

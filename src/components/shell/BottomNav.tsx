@@ -1,5 +1,6 @@
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ReactNode } from 'react'
+import { useUploads } from '../../hooks/uploads'
 import { useUI } from '../../providers/UIProvider'
 import { useTrip } from '../../providers/TripProvider'
 import styles from './BottomNav.module.css'
@@ -54,9 +55,12 @@ export function BottomNav() {
   const navigate = useNavigate()
   const { openAddSheet } = useUI()
   const { canEditMoney } = useTrip()
+  const { uploads } = useUploads()
+  const failedUploads = uploads.filter((upload) => upload.status === 'error').length
 
   const renderTab = ({ path, label, icon }: TabDef) => {
     const active = pathname === path
+    const problem = path === '/gallery' && failedUploads > 0 ? `${failedUploads} didn’t upload` : null
     return (
       <button
         key={path}
@@ -65,10 +69,12 @@ export function BottomNav() {
         className={styles.tab}
         style={{ color: active ? ACTIVE : INACTIVE }}
         aria-current={active ? 'page' : undefined}
+        aria-label={problem ? `${label}, ${problem}` : undefined}
       >
         {icon}
         <span>{label}</span>
         <span className={styles.dot} style={{ background: active ? DOT_ACTIVE : 'transparent' }} />
+        {problem && <span className={styles.problem} aria-hidden="true">!</span>}
       </button>
     )
   }

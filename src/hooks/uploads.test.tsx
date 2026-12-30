@@ -4,12 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUploads } from './uploads'
 
-const { uploadMedia, trip } = vi.hoisted(() => ({ uploadMedia: vi.fn(), trip: { currentTripId: 't1' } }))
+const { uploadMedia } = vi.hoisted(() => ({ uploadMedia: vi.fn() }))
 vi.mock('../data', () => ({ tripRepository: { uploadMedia } }))
-vi.mock('../providers/TripProvider', () => ({ useTrip: () => trip }))
+vi.mock('../providers/TripProvider', () => ({ useTrip: () => ({ currentTripId: 't9' }) }))
 vi.mock('../providers/UIProvider', () => ({ useUI: () => ({}) }))
 
-const file = (name: string) => ({ id: name, file: new File(['x'], name) })
+const file = (name: string, tripId = 't1') => ({ tripId, id: name, file: new File(['x'], name) })
 
 function start() {
   const client = new QueryClient()
@@ -20,7 +20,6 @@ function start() {
 describe('uploads', () => {
   beforeEach(() => {
     uploadMedia.mockReset().mockResolvedValue(undefined)
-    trip.currentTripId = 't1'
   })
 
   it('go one after the other, and one that fails does not stop the rest', async () => {
@@ -52,16 +51,14 @@ describe('uploads', () => {
     expect(uploadMedia.mock.calls.map(([tripId, input]) => [tripId, input.id])).toEqual([['t1', 'a'], ['t1', 'a']])
   })
 
-  it('stay with the trip they were chosen for', async () => {
-    const { result, rerender } = start()()
-    act(() => {
-      result.current.send([file('a'), file('b')])
-      trip.currentTripId = 't2'
-    })
-    rerender()
-    await waitFor(() => expect(uploadMedia).toHaveBeenCalledTimes(2))
-    expect(uploadMedia.mock.calls.map(([tripId]) => tripId)).toEqual(['t1', 't1'])
-    expect(result.current.uploads).toEqual([])
+  it('go to the trip they were chosen for, on every try', async () => {
+    uploadMedia.mockRejectedValueOnce(new Error('No')).mockRejectedValueOnce(new Error('No'))
+    const { result } = start()()
+    act(() => result.current.send([file('a', 't1'), file('b', 't2')]))
+    await waitFor(() => expect(result.current.uploads.map((upload) => upload.status)).toEqual(['error', 'error']))
+    act(() => result.current.send(result.current.uploads))
+    await waitFor(() => expect(result.current.uploads.map((upload) => upload.status)).toEqual(['success', 'success']))
+    expect(uploadMedia.mock.calls.map(([tripId, input]) => [input.id, tripId])).toEqual([['a', 't1'], ['b', 't2'], ['a', 't1'], ['b', 't2']])
   })
 
   it('can be dismissed once they have failed', async () => {

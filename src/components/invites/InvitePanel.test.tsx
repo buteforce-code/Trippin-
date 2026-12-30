@@ -59,6 +59,24 @@ describe('invite links', () => {
     expect(await screen.findByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', expect.stringContaining('e'.repeat(32)))
   })
 
+  it('are not made twice when the first answer got lost', async () => {
+    repo.createInvite.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(invite('e'))
+    repo.listInvites.mockResolvedValue([invite('e'), invite('a')])
+    show()
+    await screen.findAllByRole('listitem')
+    const make = screen.getByRole('button', { name: /new invite link/i })
+    fireEvent.click(make)
+    await screen.findByText(/can’t reach the server/i)
+    fireEvent.click(make)
+    await screen.findByRole('link', { name: 'WhatsApp' })
+    fireEvent.click(make)
+    await waitFor(() => expect(repo.createInvite).toHaveBeenCalledTimes(3))
+    const [first, again, next] = repo.createInvite.mock.calls.map(([, input]) => input.id)
+    expect(again).toBe(first)
+    expect(next).not.toBe(first)
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  })
+
   it('say so when they did not load', async () => {
     repo.listInvites.mockRejectedValue(new TypeError('Failed to fetch'))
     show()

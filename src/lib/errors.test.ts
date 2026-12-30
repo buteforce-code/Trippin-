@@ -7,7 +7,15 @@ describe('errorMessage', () => {
   })
 
   it('explains a lost connection in every browser’s wording', () => {
-    for (const message of ['TypeError: Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) {
+    const wordings = [
+      'TypeError: Failed to fetch',
+      'TypeError: network error',
+      'NetworkError when attempting to fetch resource.',
+      'TypeError: Load failed',
+      'TypeError: The network connection was lost.',
+      'TypeError: The Internet connection appears to be offline.',
+    ]
+    for (const message of wordings) {
       expect(errorMessage({ message, code: '' })).toMatch(/can’t reach the server/i)
     }
   })

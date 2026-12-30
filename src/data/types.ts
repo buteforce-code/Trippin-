@@ -90,7 +90,7 @@ export interface OnboardingInput {
 }
 
 export interface PostAnnouncementInput {
-  /** Chosen by the composer, so that posting again after a lost answer cannot post twice. */
+  /** Chosen by the composer for these exact words, so that posting them again after a lost answer cannot post twice. */
   id: string
   body: string
   pinned: boolean
@@ -100,6 +100,8 @@ export interface PostAnnouncementInput {
 export type AnnouncementChange = Partial<Pick<Announcement, 'body' | 'pinned'>>
 
 export interface CreateInviteInput {
+  /** Chosen before asking, so that asking again after a lost answer gets the same link. */
+  id: string
   role?: MemberRole
   maxUses?: number | null
   expiresAt?: string | null
