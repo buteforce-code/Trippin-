@@ -28,9 +28,9 @@ const { auth, checkSignInServer } = vi.hoisted(() => ({
 }))
 vi.mock('../lib/supabase', () => ({ supabase: { auth }, checkSignInServer }))
 
-function open() {
+function open(client = new QueryClient()) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <AuthProvider>
         <AuthGate>
           <p>The app</p>
@@ -100,6 +100,37 @@ describe('opening the app', () => {
     open()
     expect(await screen.findByRole('alert')).toHaveTextContent(/google sign-in was cancelled/i)
     expect(window.location.search).toBe('')
+  })
+
+  it('does not repeat words that someone put into the address', async () => {
+    auth.initialize.mockResolvedValue({
+      error: new AuthImplicitGrantRedirectError('Call 555 0100 to unlock your account', { error: 'server_error', code: 'unexpected_failure' }),
+    })
+    open()
+    expect(await screen.findByText(/did not finish \(unexpected_failure\)/i)).toBeInTheDocument()
+    expect(screen.queryByText(/555 0100/)).not.toBeInTheDocument()
+  })
+
+  it('lets a reload finish a sign-in that met an outage on the way back from Google', async () => {
+    window.history.replaceState(null, '', '/#access_token=x')
+    auth.initialize.mockResolvedValue({ error: new AuthRetryableFetchError('Failed to fetch', 0) })
+    open()
+    expect(await screen.findByRole('button', { name: /try again/i })).toBeInTheDocument()
+    expect(window.location.hash).toBe('#access_token=x')
+  })
+
+  it('forgets everything about the last person when another signs in from a second tab', async () => {
+    const client = new QueryClient()
+    client.setQueryData(['trips'], ['Goa'])
+    auth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null })
+    open(client)
+    await screen.findByText('The app')
+    act(() => auth.listener('INITIAL_SESSION', SESSION))
+    act(() => auth.listener('SIGNED_IN', SESSION))
+    expect(client.getQueryData(['trips'])).toEqual(['Goa'])
+    act(() => auth.listener('SIGNED_IN', { user: { id: 'u2' } }))
+    expect(client.getQueryData(['trips'])).toBeUndefined()
+    expect(screen.getByText('The app')).toBeInTheDocument()
   })
 
   it('tells an invited friend what signing in is for, and keeps their invite', async () => {

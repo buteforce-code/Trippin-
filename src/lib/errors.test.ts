@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorMessage, isUnreachable } from './errors'
+import { errorMessage, isTimeout, isUnreachable } from './errors'
 
 describe('errorMessage', () => {
   it('reads the plain objects Supabase rejects with', () => {
@@ -24,6 +24,12 @@ describe('errorMessage', () => {
       expect(isUnreachable(err)).toBe(true)
       expect(errorMessage(err)).toMatch(/can’t reach the server/i)
     }
+  })
+
+  it('tells a slow server from a missing connection', () => {
+    expect(isTimeout({ message: 'AbortError: signal is aborted without reason' })).toBe(true)
+    expect(isTimeout(new DOMException('The request timed out', 'TimeoutError'))).toBe(true)
+    expect(isTimeout(new TypeError('Failed to fetch'))).toBe(false)
   })
 
   it('never shows an unreadable error body', () => {

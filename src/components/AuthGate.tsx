@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { APP_NAME } from '../lib/brand'
 import { useAuth } from '../providers/AuthProvider'
 import { LoginScreen } from '../screens/LoginScreen'
@@ -17,5 +17,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (!session) return <LoginScreen />
 
-  return <>{children}</>
+  // Starts afresh for another account, so that nothing half-typed or selected carries over.
+  return <Fragment key={session.user.id}>{children}</Fragment>
 }

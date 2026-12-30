@@ -1,6 +1,7 @@
 /** The browser's own wording, a request we stopped waiting for, or a gateway's page in place of the database. */
 const NO_ANSWER = /failed to fetch|fetch failed|networkerror|load failed|network request failed|aborterror|timed out|upstream connect error|^\s*</i
 const NO_ANSWER_NAMES = ['AbortError', 'TimeoutError', 'AuthRetryableFetchError', 'FunctionsFetchError']
+const TIMED_OUT = /aborterror|timeouterror|timed out/i
 /** What a library makes of an error body that it could not read. */
 const UNREADABLE = ['{}', '[object Object]']
 
@@ -18,6 +19,11 @@ function textOf(err: unknown): string {
 /** Whether no answer came back. What was asked for may still have happened. */
 export function isUnreachable(err: unknown): boolean {
   return NO_ANSWER_NAMES.includes(read(err, 'name')) || NO_ANSWER.test(textOf(err))
+}
+
+/** Whether we stopped waiting for a slow answer, as opposed to finding no connection at all. */
+export function isTimeout(err: unknown): boolean {
+  return TIMED_OUT.test(`${read(err, 'name')} ${textOf(err)}`)
 }
 
 /**

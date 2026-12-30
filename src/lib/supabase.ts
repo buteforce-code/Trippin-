@@ -12,9 +12,14 @@ if (!url || !anonKey) {
 /** On a weak signal the browser itself can leave a request hanging for minutes. */
 const DATABASE_LIMIT_MS = 20_000
 const SIGN_IN_CHECK_LIMIT_MS = 8_000
+/** For everything else: signing in, links to photos, small pictures. */
+const REQUEST_LIMIT_MS = 60_000
+
+const fetchWithLimit: typeof fetch = (input, init) => fetch(input, { ...init, signal: init?.signal ?? giveUpAfter(REQUEST_LIMIT_MS) })
 
 export const supabase: SupabaseClient<Database> = createClient<Database>(url, anonKey, {
   db: { timeout: DATABASE_LIMIT_MS },
+  global: { fetch: fetchWithLimit },
 })
 
 /**

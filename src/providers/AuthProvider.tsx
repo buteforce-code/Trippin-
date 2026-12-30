@@ -25,8 +25,11 @@ const START_LIMIT_MS = 8_000
 
 function googleProblem(error: AuthError): Error {
   if (!isAuthImplicitGrantRedirectError(error)) return error
-  const isCancelled = error.details?.error === 'access_denied' && error.details.code === 'unspecified_code'
-  return new Error(isCancelled ? 'Google sign-in was cancelled.' : `Google sign-in did not finish. ${error.message}`)
+  const { error: reason = '', code = '' } = error.details ?? {}
+  if (reason === 'access_denied' && code === 'unspecified_code') return new Error('Google sign-in was cancelled.')
+  // The message comes out of the address, where anyone can write one, so only a short code is repeated.
+  const name = [code, reason].find((text) => text !== 'unspecified_code' && /^\w{1,40}$/.test(text))
+  return new Error(`Google sign-in did not finish${name ? ` (${name})` : ''}. Please try again.`)
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -38,17 +41,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const tooLong = setTimeout(() => setStatus((now) => (now === 'checking' ? 'unreachable' : now)), START_LIMIT_MS)
 
-    void supabase.auth.initialize().then(({ error }) => {
-      if (!error) return
-      setSignInError(googleProblem(error))
-      // The refusal is in the address. Left there, every reload would report it again.
-      if (isAuthImplicitGrantRedirectError(error)) window.history.replaceState(null, '', window.location.pathname)
-    })
-    void supabase.auth.getSession().then(({ data, error }) => {
+    void Promise.all([supabase.auth.initialize(), supabase.auth.getSession()]).then(([start, { data, error }]) => {
+      const isRefusal = isAuthImplicitGrantRedirectError(start.error)
+      const isOutage = isUnreachable(error) || (!isRefusal && isUnreachable(start.error))
       setSession(data.session)
-      setStatus(!data.session && isUnreachable(error) ? 'unreachable' : 'ready')
+      // On the way back from Google the sign-in is still in the address, so a later reload can finish it.
+      setStatus(!data.session && isOutage ? 'unreachable' : 'ready')
+      if (start.error && !isOutage) setSignInError(googleProblem(start.error))
+      // A refusal is in the address too. Left there, every reload would report it again.
+      if (isRefusal) window.history.replaceState(null, '', window.location.pathname)
     })
+    let userId: string | undefined
     const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
+      // Someone else can sign in from another tab. Nothing of the last person may stay on screen.
+      if (next && userId && next.user.id !== userId) queryClient.clear()
+      userId = next?.user.id ?? userId
       setSession(next)
       if (next || event === 'SIGNED_OUT') setStatus('ready')
       // On sign-out, clear every cached query so the next account never sees
